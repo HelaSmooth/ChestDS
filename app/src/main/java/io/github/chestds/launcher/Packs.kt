@@ -3,14 +3,22 @@ package io.github.chestds.launcher
 import android.os.Environment
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipFile
 
-/** The shared game folder. Zalith runs from it (added as a game path); ChestDS reads and edits it. */
+/**
+ * The shared game folder. Zalith runs from it (added in Zalith as a game path),
+ * ChestDS reads and edits it. Zalith keeps each version isolated:
+ * versions/<pack>/mods, versions/<pack>/saves, versions/<pack>/screenshots.
+ */
 val GAME_DIR: File get() = File(Environment.getExternalStorageDirectory(), "ChestDS/.minecraft")
 
-data class ModFile(val file: File, val enabled: Boolean) {
-    val displayName: String
-        get() = file.name.removeSuffix(".disabled").removeSuffix(".jar")
-}
+data class ModFile(
+    val file: File,
+    val enabled: Boolean,
+    val name: String,
+    val version: String,
+)
 
 data class World(val dir: File, val name: String, val lastPlayed: Long, val icon: File?)
 
@@ -23,35 +31,61 @@ data class Pack(
     val modsDir get() = File(dir, "mods")
     val savesDir get() = File(dir, "saves")
 
-    fun mods(): List<ModFile> {
-        val inMods = modsDir.listFiles().orEmpty()
-            .filter { it.isFile && (it.name.endsWith(".jar") || it.name.endsWith(".jar.disabled")) }
-            .map { ModFile(it, enabled = it.name.endsWith(".jar")) }
-        return inMods.sortedWith(compareBy({ !it.enabled }, { it.displayName.lowercase() }))
-    }
+    fun mods(): List<ModFile> = modsDir.listFiles().orEmpty()
+        .filter { it.isFile && (it.name.endsWith(".jar") || it.name.endsWith(".jar.disabled")) }
+        .map { ModMeta.read(it) }
+        .sortedWith(compareBy({ !it.enabled }, { it.name.lowercase() }))
 
     fun worlds(): List<World> = savesDir.listFiles().orEmpty()
-        .filter { it.isDirectory }
+        .filter { it.isDirectory && File(it, "level.dat").isFile }
         .map { dir ->
-            val level = File(dir, "level.dat")
             World(
                 dir = dir,
                 name = dir.name,
-                lastPlayed = maxOf(level.lastModified(), dir.lastModified()),
+                lastPlayed = maxOf(File(dir, "level.dat").lastModified(), File(dir, "session.lock").lastModified()),
                 icon = File(dir, "icon.png").takeIf { it.isFile },
             )
         }
         .sortedByDescending { it.lastPlayed }
+
+    /** Newest screenshot, used as the pack's artwork. */
+    fun latestScreenshot(): File? = File(dir, "screenshots").listFiles().orEmpty()
+        .filter { it.isFile && it.name.endsWith(".png") }
+        .maxByOrNull { it.lastModified() }
+}
+
+/** Reads a mod's display name and version from the jar's fabric.mod.json (cached). */
+object ModMeta {
+    private data class Key(val path: String, val modified: Long)
+    private val cache = ConcurrentHashMap<Key, Pair<String, String>>()
+
+    fun read(file: File): ModFile {
+        val enabled = file.name.endsWith(".jar")
+        val baseName = file.name.removeSuffix(".disabled").removeSuffix(".jar")
+        val (name, version) = cache.getOrPut(Key(file.path, file.lastModified())) {
+            runCatching {
+                ZipFile(file).use { zip ->
+                    val entry = zip.getEntry("fabric.mod.json") ?: zip.getEntry("quilt.mod.json")
+                    if (entry == null) baseName to "" else {
+                        val json = JSONObject(zip.getInputStream(entry).bufferedReader().readText())
+                        val loader = json.optJSONObject("quilt_loader")
+                        val meta = loader?.optJSONObject("metadata")
+                        val n = json.optString("name").ifBlank { meta?.optString("name").orEmpty() }.ifBlank { baseName }
+                        val v = json.optString("version").ifBlank { loader?.optString("version").orEmpty() }
+                        n to (if (v.startsWith("$")) "" else v)
+                    }
+                }
+            }.getOrDefault(baseName to "")
+        }
+        return ModFile(file, enabled, name, version)
+    }
 }
 
 object PackRepository {
-    fun scan(): List<Pack> {
-        val versions = File(GAME_DIR, "versions")
-        return versions.listFiles().orEmpty()
-            .filter { it.isDirectory && File(it, "${it.name}.json").isFile }
-            .map { dir -> readPack(dir) }
-            .sortedByDescending { it.dir.lastModified() }
-    }
+    fun scan(): List<Pack> = File(GAME_DIR, "versions").listFiles().orEmpty()
+        .filter { it.isDirectory && File(it, "${it.name}.json").isFile }
+        .map(::readPack)
+        .sortedByDescending { pack -> pack.worlds().firstOrNull()?.lastPlayed ?: pack.dir.lastModified() }
 
     private fun readPack(dir: File): Pack {
         var minecraft = ""
@@ -70,15 +104,16 @@ object PackRepository {
                 }
             }
         }
-        if (minecraft.isBlank()) minecraft = dir.name.substringBefore(' ')
+        if (minecraft.isBlank() || minecraft == dir.name) minecraft = dir.name.substringBefore(' ')
         return Pack(dir = dir, name = dir.name, minecraft = minecraft, loader = loader)
     }
 
-    /** Turns a mod on or off the way Zalith does it: a ".disabled" suffix on the jar. */
+    /** Turns a mod on or off the way Zalith does: a ".disabled" suffix on the jar. */
     fun setEnabled(mod: ModFile, enabled: Boolean): Boolean {
         if (mod.enabled == enabled) return true
-        val target = if (enabled) File(mod.file.parentFile, mod.file.name.removeSuffix(".disabled"))
-        else File(mod.file.parentFile, mod.file.name + ".disabled")
+        val parent = mod.file.parentFile ?: return false
+        val target = if (enabled) File(parent, mod.file.name.removeSuffix(".disabled"))
+        else File(parent, mod.file.name + ".disabled")
         return mod.file.renameTo(target)
     }
 }

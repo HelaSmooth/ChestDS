@@ -1,0 +1,36 @@
+package io.github.chestds.launcher
+
+import android.app.ActivityOptions
+import android.content.Context
+import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.view.Display
+
+const val ZALITH_PACKAGE = "com.movtery.zalithlauncher.v2"
+
+object Displays {
+    /** The screen that isn't [current]: on the Thor, the 1240x1080 bottom panel. */
+    fun other(context: Context, current: Int): Display? {
+        val dm = context.getSystemService(DisplayManager::class.java)
+        return dm.displays.firstOrNull { it.displayId != current && it.state != Display.STATE_OFF }
+    }
+
+    fun openBottom(context: Context, topDisplay: Int) {
+        val target = other(context, topDisplay) ?: return
+        val intent = Intent(context, BottomActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(target.displayId)
+        runCatching { context.startActivity(intent, options.toBundle()) }
+    }
+
+    fun zalithInstalled(context: Context): Boolean =
+        context.packageManager.getLaunchIntentForPackage(ZALITH_PACKAGE) != null
+
+    /** Opens Zalith on the top screen; the player presses Play there. */
+    fun startZalith(context: Context, topDisplay: Int): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(ZALITH_PACKAGE) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(topDisplay)
+        return runCatching { context.startActivity(intent, options.toBundle()) }.isSuccess
+    }
+}
