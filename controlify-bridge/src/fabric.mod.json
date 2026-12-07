@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "controlify_android_bridge",
+  "version": "0.3.0",
+  "name": "Controlify Android Bridge",
+  "description": "On Android launchers Minecraft and Controlify share one SDL event queue. Minecraft now leaves controller events for Controlify, and Controlify only takes controller events.",
+  "environment": "client",
+  "mixins": [
+    "controlify_android_bridge.mixins.json",
+    "controlify_android_bridge.sodium.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.19",
+    "minecraft": "~26.3",
+    "controlify": "*"
+  },
+  "suggests": {
+    "sodium": "*"
+  }
+}

@@ -160,7 +160,13 @@ class ChestDSLaunchActivity : BaseAppCompatActivity() {
                     runOnUiThread { preStep = null }
                 }
             }
-            withContext(Dispatchers.IO) { io.github.chestds.launcher.PackFixes.beforeLaunch(applicationContext, packDir) }
+            withContext(Dispatchers.IO) {
+                // the bottom screen's companion: the mod in the game, and no stale connection from the last game
+                io.github.chestds.launcher.GameLink.forgetOldGame(applicationContext)
+                runCatching { io.github.chestds.launcher.PackRepository.readPack(packDir) }.getOrNull()
+                    ?.let { io.github.chestds.launcher.PackRepository.ensureCompanion(applicationContext, it) }
+                io.github.chestds.launcher.PackFixes.beforeLaunch(applicationContext, packDir)
+            }
             val version = withContext(Dispatchers.IO) { VersionsManager.loadVersion(gameDir, pack) }
                 ?.takeIf { it.isValid() }
                 ?: return@launch fail("$pack isn't installed in $gameDir")

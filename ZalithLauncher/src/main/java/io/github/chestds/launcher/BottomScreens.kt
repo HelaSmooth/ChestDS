@@ -41,7 +41,9 @@ const val BOTTOM_WIDTH = 620f
 fun BottomRoot() {
     val mode by AppState.mode.collectAsState()
     val sheet by AppState.sheet.collectAsState()
+    val inWorld by GameLink.state.collectAsState()
     DesignCanvas(BOTTOM_WIDTH) {
+        if (inWorld != null) { CompanionRoot(); return@DesignCanvas }
         if (mode == Mode.HOME) HomeBottom() else ModsBottom()
         if (sheet != Sheet.None) SheetPanel(sheet)
     }

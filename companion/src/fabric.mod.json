@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "chestds_companion",
+  "version": "0.3.5",
+  "name": "ChestDS Companion",
+  "description": "Lets ChestDS show your map, inventory, recipes and chat on the second screen. Talks only to ChestDS on this device.",
+  "authors": ["ChestDS"],
+  "license": "GPL-3.0-or-later",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["io.github.chestds.companion.CompanionMod"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16",
+    "minecraft": ">=26.3"
+  }
+}

@@ -18,6 +18,30 @@ object PackFixes {
 
     fun beforeLaunch(context: Context, packDir: File) {
         runCatching { memorySettings(context, packDir) }
+        runCatching { controlifyMixedInput(packDir) }
+    }
+
+    /**
+     * Controlify's Mixed Input: the controller and the touch screens (which the game sees as a
+     * mouse) work side by side. Without it a touch switches Controlify to mouse-and-keyboard mode,
+     * and the next controller press only switches it back: that press is lost.
+     * Controlify writes its config on its first start; from then on ChestDS keeps this on.
+     */
+    private fun controlifyMixedInput(packDir: File) {
+        for (file in listOf(File(packDir, "config/controlify/controlify.json"), File(packDir, "config/controlify.json"))) {
+            if (!file.isFile) continue
+            val cfg = runCatching { JSONObject(file.readText()) }.getOrNull() ?: continue
+            fun turnOn(o: JSONObject): Boolean {
+                var changed = false
+                for (k in o.keys().asSequence().toList()) {
+                    val v = o.opt(k)
+                    if (k == "mixed_input" && v == false) { o.put(k, true); changed = true }
+                    else if (v is JSONObject && turnOn(v)) changed = true
+                }
+                return changed
+            }
+            if (turnOn(cfg)) file.writeText(cfg.toString(2))
+        }
     }
 
     /** Memory (MB) a pack asks for, and what ChestDS will give it on this device. */

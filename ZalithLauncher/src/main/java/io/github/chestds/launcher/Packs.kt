@@ -28,6 +28,8 @@ const val CHESTDS_VERSION = "0.2.0"
 const val PACK_ICON = ".chestds/icon.png"
 const val BRIDGE_ID = "controlify_android_bridge"
 private const val BRIDGE_ASSET = "builtin/controlify-android-bridge-0.3.0.jar"
+const val COMPANION_ID = "chestds_companion"
+private const val COMPANION_ASSET = "builtin/chestds-companion.jar"
 
 data class ModFile(
     val file: File,
@@ -192,7 +194,7 @@ object ModNotes {
         }
         for (m in mods) {
             val note = when {
-                m.id == BRIDGE_ID -> listOf(m.version, "built in").filter { it.isNotBlank() }.joinToString(" · ")
+                m.id == BRIDGE_ID || m.id == COMPANION_ID -> listOf(m.version, "built in").filter { it.isNotBlank() }.joinToString(" · ")
                 m.enabled -> {
                     val clash = mods.firstOrNull { clashes(m, it) } ?: mods.firstOrNull { o -> o.enabled && clashes(o, m.copy(enabled = true)) }
                     val needs = m.depends.filter { it !in PLATFORM_IDS && !it.startsWith("fabric-") && it !in m.provides }.mapNotNull { id -> byId[id] ?: missing(id) }
@@ -276,6 +278,22 @@ object PackRepository {
         return runCatching {
             val target = File(pack.modsDir, BRIDGE_ASSET.substringAfterLast('/'))
             context.assets.open(BRIDGE_ASSET).use { input -> target.outputStream().use { input.copyTo(it) } }
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Puts ChestDS's companion mod (map, inventory, recipes and chat on the bottom screen) in
+     * Fabric 26.3 packs, replacing an older copy. Returns true if the mods folder changed.
+     */
+    fun ensureCompanion(context: Context, pack: Pack): Boolean {
+        if (!pack.minecraft.startsWith("26.3") || pack.loaderId != "fabric") return false
+        return runCatching {
+            val bundled = context.assets.open(COMPANION_ASSET).use { it.readBytes() }
+            val target = File(pack.modsDir, "chestds-companion.jar")
+            if (target.isFile && target.readBytes().contentEquals(bundled)) return false
+            pack.modsDir.listFiles()?.filter { it.name.startsWith("chestds-companion") && it.name.endsWith(".jar") }?.forEach { it.delete() }
+            target.writeBytes(bundled)
             true
         }.getOrDefault(false)
     }

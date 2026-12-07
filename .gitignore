@@ -35,3 +35,7 @@ workspace/
 
 .vscode/
 
+companion/.cache/
+companion/build/
+controlify-bridge/.cache/
+controlify-bridge/build/

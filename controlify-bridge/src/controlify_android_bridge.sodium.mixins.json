@@ -1,0 +1,1 @@
+{"required":false,"minVersion":"0.8","package":"dev.sculk.ctlbridge.mixin.sodium","compatibilityLevel":"JAVA_25","client":["SodiumScrollableAccessor","SodiumVideoNavMixin"],"injectors":{"defaultRequire":0}}
