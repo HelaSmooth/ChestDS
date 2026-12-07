@@ -12,6 +12,7 @@ class BottomActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        AppState.app = applicationContext
         instance = WeakReference(this)
         setContent { BottomRoot() }
     }

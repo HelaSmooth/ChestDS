@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -25,9 +26,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -36,23 +39,34 @@ const val BOTTOM_WIDTH = 620f
 @Composable
 fun BottomRoot() {
     val mode by AppState.mode.collectAsState()
+    val sheet by AppState.sheet.collectAsState()
     DesignCanvas(BOTTOM_WIDTH) {
         if (mode == Mode.HOME) HomeBottom() else ModsBottom()
+        if (sheet != Sheet.None) SheetPanel(sheet)
     }
 }
 
 @Composable
 private fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Ds.Line))
 
+/** Bottom hint bar; a status message (backups, installs) shows on the left when there is one. */
 @Composable
 private fun HintBar(vararg pairs: Pair<String, String>) {
+    val status by AppState.status.collectAsState()
     Column {
         Divider()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.End) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            T(status.orEmpty(), size = 12.sp, color = Ds.Accent, modifier = Modifier.weight(1f))
             Hints(*pairs)
         }
     }
 }
+
+// ---------------- home: Packs / Get packs / Settings ----------------
 
 @Composable
 private fun HomeBottom() {
@@ -68,7 +82,11 @@ private fun HomeBottom() {
                 val on = t == tab
                 Box(
                     Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) Ds.Accent else Ds.Panel)
-                        .clickable { AppState.homeTab.value = t }.padding(horizontal = 14.dp, vertical = 8.dp),
+                        .clickable {
+                            AppState.homeTab.value = t
+                            if (t == HomeTab.GET_PACKS && AppState.packResults.value.isEmpty()) AppState.searchPacks("")
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                 ) { T(t.label, size = 14.sp, color = if (on) Ds.OnAccent else Ds.Soft, weight = if (on) 600 else 400) }
             }
             KeyTag("R1")
@@ -77,23 +95,25 @@ private fun HomeBottom() {
         Box(Modifier.weight(1f)) {
             when (tab) {
                 HomeTab.PACKS -> PackGrid()
+                HomeTab.GET_PACKS -> GetPacks()
                 HomeTab.SETTINGS -> SettingsPanel()
             }
         }
-        HintBar("A" to "Play", "X" to "Worlds and mods", "L1/R1" to "Tabs")
+        when (tab) {
+            HomeTab.PACKS -> HintBar("A" to "Select", "Y" to "Edit pack", "Start" to "Play")
+            HomeTab.GET_PACKS -> HintBar("A" to "Install", "B" to "Back")
+            HomeTab.SETTINGS -> HintBar("B" to "Back")
+        }
     }
 }
 
 @Composable
 private fun PackGrid() {
     val packs by AppState.packs.collectAsState()
-    val sel by AppState.packIndex.collectAsState()
+    val cursor by AppState.gridIndex.collectAsState()
+    val shown by AppState.packIndex.collectAsState()
     val grid = rememberLazyGridState()
-    LaunchedEffect(sel) { if (packs.isNotEmpty()) grid.animateScrollToItem(sel) }
-    if (packs.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { T("No packs yet", color = Ds.Muted) }
-        return
-    }
+    LaunchedEffect(cursor) { grid.animateScrollToItem(cursor) }
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         state = grid,
@@ -102,32 +122,112 @@ private fun PackGrid() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(packs) { i, p ->
-            val selected = i == sel
+            val focused = i == cursor
             val shape = RoundedCornerShape(12.dp)
             Column(
                 Modifier.height(172.dp).clip(shape)
-                    .background(if (selected) Ds.Raised else Ds.Panel2)
-                    .border(if (selected) 3.dp else 2.dp, if (selected) Ds.Accent else Ds.Line, shape)
-                    .clickable { if (selected) AppState.openPack(i) else AppState.selectPack(i) }
+                    .background(if (focused) Ds.Raised else Ds.Panel2)
+                    .border(
+                        if (focused) 3.dp else 2.dp,
+                        if (focused) Ds.Accent else if (i == shown) Ds.Line2 else Ds.Line,
+                        shape,
+                    )
+                    .clickable { AppState.gridIndex.value = i; AppState.pressCard(i) }
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FileArt(
-                    p.latestScreenshot(),
-                    Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Ds.Line),
+                    p.art(),
+                    Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (focused) Ds.Line else Ds.Raised),
                     maxSide = 480,
                 )
                 T(p.name, size = 14.sp, weight = 600)
-                T("${p.minecraft} · ${p.loader.substringBefore(' ')}", size = 11.sp, color = Ds.Muted)
+                T(
+                    p.minecraft + if (p.loaderId != null) " · ${p.modCount} mods" else " · Vanilla",
+                    size = 11.sp, color = Ds.Muted,
+                )
+            }
+        }
+        item {
+            val focused = cursor == packs.size
+            Column(
+                Modifier.height(172.dp).clip(RoundedCornerShape(12.dp))
+                    .dashedBorder(2.dp, if (focused) Ds.Accent else Ds.Line2, 12.dp)
+                    .clickable { AppState.gridIndex.value = packs.size; AppState.openSheet(Sheet.NewPack) }
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PlusIcon(32.dp)
+                T("New pack", size = 14.sp, weight = 600, color = Ds.Soft)
+                androidx.compose.material3.Text(
+                    "From Modrinth, a .mrpack, or empty",
+                    style = androidx.compose.ui.text.TextStyle(fontFamily = Ds.Body, fontSize = 11.sp, color = Ds.Muted, textAlign = TextAlign.Center),
+                )
             }
         }
     }
 }
 
 @Composable
+private fun GetPacks() {
+    val results by AppState.packResults.collectAsState()
+    val cursor by AppState.packResultIndex.collectAsState()
+    val query by AppState.packQuery.collectAsState()
+    val busy by AppState.busy.collectAsState()
+    val grid = rememberLazyGridState()
+    LaunchedEffect(cursor) { if (results.isNotEmpty()) grid.animateScrollToItem(cursor) }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            T("Modrinth modpacks", size = 18.sp, display = true, weight = 700, modifier = Modifier.weight(1f))
+            SearchField(query, "Search packs", 160.dp, onChange = { AppState.packQuery.value = it }, onSubmit = { AppState.searchPacks(it) })
+        }
+        if (busy && results.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { T("Loading…", color = Ds.Muted) }
+            return
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            state = grid,
+            contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            itemsIndexed(results) { i, p ->
+                val focused = i == cursor
+                val shape = RoundedCornerShape(12.dp)
+                Column(
+                    Modifier.height(172.dp).clip(shape)
+                        .background(if (focused) Ds.Raised else Ds.Panel2)
+                        .border(if (focused) 3.dp else 2.dp, if (focused) Ds.Accent else Ds.Line, shape)
+                        .clickable { if (focused) AppState.installPack(p) else AppState.packResultIndex.value = i }
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    UrlArt(p.iconUrl, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)))
+                    T(p.title, size = 14.sp, weight = 600)
+                    T("${compact(p.downloads)} downloads", size = 11.sp, color = Ds.Muted)
+                }
+            }
+        }
+    }
+}
+
+private fun compact(n: Long) = when {
+    n >= 1_000_000 -> "%.1fM".format(n / 1_000_000.0)
+    n >= 1_000 -> "%.0fK".format(n / 1_000.0)
+    else -> n.toString()
+}
+
+@Composable
 private fun SettingsPanel() {
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SettingRow("Game folder", GAME_DIR.path)
+        SettingRow("Backups", BACKUP_DIR.path)
         SettingRow("Starts games with", "Zalith Launcher")
         SettingRow("Version", BuildConfig.VERSION_NAME)
         Spacer(Modifier.weight(1f))
@@ -143,51 +243,181 @@ private fun SettingRow(label: String, value: String) {
     }
 }
 
+// ---------------- pack: mods ----------------
+
 @Composable
 private fun ModsBottom() {
-    val mods by AppState.mods.collectAsState()
+    val all by AppState.mods.collectAsState()
+    val query by AppState.modQuery.collectAsState()
+    val notes by AppState.modNotes.collectAsState()
+    val updates by AppState.updates.collectAsState()
     val sel by AppState.modIndex.collectAsState()
     val focus by AppState.packFocus.collectAsState()
+    val mods = remember(all, query) { AppState.visibleMods() }
     val list = rememberLazyListState()
     LaunchedEffect(sel) { if (mods.isNotEmpty()) list.animateScrollToItem(maxOf(0, sel - 3)) }
-    val on = mods.count { it.enabled }
+    val on = all.count { it.enabled }
 
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.Bottom,
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            T("Mods", size = 18.sp, display = true, weight = 700)
-            T("$on on · ${mods.size - on} off", size = 13.sp, color = Ds.Muted)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                T("Mods", size = 18.sp, display = true, weight = 700)
+                T("$on on · ${all.size - on} off", size = 13.sp, color = Ds.Muted)
+            }
+            SearchField(query, "Search mods", 120.dp, onChange = { AppState.modQuery.value = it; AppState.modIndex.value = 0 })
+            Box(
+                Modifier.height(36.dp).clip(RoundedCornerShape(8.dp)).background(Ds.Accent)
+                    .clickable { AppState.openSheet(Sheet.AddMods); if (AppState.modResults.value.isEmpty()) AppState.searchMods("") }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { T("+ Modrinth", size = 13.sp, color = Ds.OnAccent, weight = 600) }
         }
         Divider()
         if (mods.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { T("This pack has no mods", color = Ds.Muted) }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                T(if (all.isEmpty()) "This pack has no mods" else "No mods match \"$query\"", color = Ds.Muted)
+            }
         } else {
             LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                 itemsIndexed(mods, key = { _, m -> m.file.name.removeSuffix(".disabled") }) { i, m ->
                     val selected = i == sel
                     val shape = RoundedCornerShape(8.dp)
+                    val update = updates[m.file]
                     Row(
                         Modifier.fillMaxWidth().clip(shape)
                             .then(if (selected) Modifier.background(Ds.Raised) else Modifier)
                             .then(if (selected && focus == PackFocus.MODS) Modifier.border(2.dp, Ds.Accent, shape) else Modifier)
-                            .clickable { AppState.packFocus.value = PackFocus.MODS; AppState.toggleMod(i) }
+                            .clickable {
+                                AppState.packFocus.value = PackFocus.MODS
+                                if (selected) AppState.toggleMod(m) else AppState.modIndex.value = i
+                            }
                             .padding(horizontal = 10.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        T(m.name, size = 14.sp, weight = 600, color = if (m.enabled) Ds.Text else Ds.Muted, modifier = Modifier.weight(1f, fill = false))
-                        T(m.version, size = 12.sp, color = Ds.Muted, modifier = Modifier.weight(1f))
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            T(m.name, size = 14.sp, weight = 600, color = if (m.enabled) Ds.Text else Ds.Muted, modifier = Modifier.weight(1f, fill = false))
+                            if (update != null) T("update to ${update.number}", size = 12.sp, color = Ds.Amber)
+                            else T(notes[m.file].orEmpty(), size = 12.sp, color = Ds.Muted)
+                        }
                         T(if (m.enabled) "On" else "Off", size = 12.sp, color = if (m.enabled) Ds.Accent else Ds.Amber)
                     }
                 }
             }
         }
-        HintBar(
-            *(if (focus == PackFocus.MODS) arrayOf("A" to "Turn on/off", "◀" to "Worlds") else arrayOf("▶" to "Mods", "A" to "Play")),
-            "B" to "Back",
-        )
+        HintBar("A" to "Turn on/off", "X" to "Details", "Y" to "Check for updates")
+    }
+}
+
+// ---------------- panels over the bottom screen ----------------
+
+@Composable
+private fun SheetPanel(sheet: Sheet) {
+    val index by AppState.sheetIndex.collectAsState()
+    Box(
+        Modifier.fillMaxSize().background(Ds.Ground.copy(alpha = 0.7f)).clickable(onClick = AppState::closeSheet),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(24.dp).clip(RoundedCornerShape(14.dp)).background(Ds.Panel)
+                .border(2.dp, Ds.Line, RoundedCornerShape(14.dp)).clickable(enabled = false) {}.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when (sheet) {
+                Sheet.NewPack -> {
+                    T("New pack", size = 20.sp, display = true, weight = 700)
+                    listOf("From Modrinth", "A .mrpack file", "Empty").forEachIndexed { i, label ->
+                        Option(label, i == index) { AppState.chooseNewPack(i) }
+                    }
+                }
+                is Sheet.CopyWorld -> {
+                    T("Copy ${sheet.world.name} to…", size = 20.sp, display = true, weight = 700)
+                    val targets = AppState.copyTargets()
+                    if (targets.isEmpty()) T("There's no other pack to copy to.", color = Ds.Muted)
+                    targets.forEachIndexed { i, p -> Option(p.name, i == index) { AppState.copyWorld(sheet.world, p) } }
+                }
+                is Sheet.ModDetails -> ModDetails(sheet.mod)
+                Sheet.AddMods -> AddMods(index)
+                Sheet.None -> Unit
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { Hints("A" to "Choose", "B" to "Close") }
+        }
+    }
+}
+
+@Composable
+private fun Option(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (selected) Ds.Raised else Ds.Panel2)
+            .border(if (selected) 2.dp else 1.dp, if (selected) Ds.Accent else Ds.Line, shape)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+    ) { T(label, weight = 600) }
+}
+
+@Composable
+private fun ModDetails(mod: ModFile) {
+    val updates by AppState.updates.collectAsState()
+    val update = updates[mod.file]
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        T(mod.name, size = 20.sp, display = true, weight = 700, modifier = Modifier.weight(1f, fill = false))
+        T(mod.version, size = 13.sp, color = Ds.Muted)
+    }
+    if (mod.description.isNotBlank()) T(mod.description, size = 13.sp, color = Ds.Soft, maxLines = 5)
+    if (mod.authors.isNotEmpty()) T("By " + mod.authors.joinToString(", "), size = 12.sp, color = Ds.Muted)
+    val needs = mod.depends.filter { it !in setOf("minecraft", "java", "fabricloader") }
+    if (needs.isNotEmpty()) T("Needs: " + needs.joinToString(", "), size = 12.sp, color = Ds.Muted, maxLines = 2)
+    if (mod.breaks.isNotEmpty()) T("Clashes with: " + mod.breaks.joinToString(", "), size = 12.sp, color = Ds.Muted, maxLines = 2)
+    T(mod.file.name, size = 11.sp, color = Ds.Muted)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        MockButton(if (mod.enabled) "A  Turn off" else "A  Turn on", primary = update == null) { AppState.toggleMod(mod); AppState.closeSheet() }
+        if (update != null) MockButton("Update to ${update.number}", primary = true) { AppState.updateMod(mod) }
+    }
+}
+
+@Composable
+private fun AddMods(index: Int) {
+    val results by AppState.modResults.collectAsState()
+    val query by AppState.addQuery.collectAsState()
+    val busy by AppState.busy.collectAsState()
+    val pack = AppState.pack()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            T("Add from Modrinth", size = 20.sp, display = true, weight = 700)
+            T("For Minecraft ${pack?.minecraft} · ${pack?.loader}", size = 12.sp, color = Ds.Muted)
+        }
+        SearchField(query, "Search mods", 140.dp, onChange = { AppState.addQuery.value = it }, onSubmit = { AppState.searchMods(it) })
+    }
+    val list = rememberLazyListState()
+    LaunchedEffect(index) { if (results.isNotEmpty()) list.animateScrollToItem(maxOf(0, index - 2)) }
+    Box(Modifier.fillMaxWidth().height(300.dp)) {
+        if (busy && results.isEmpty()) T("Loading…", color = Ds.Muted, modifier = Modifier.align(Alignment.Center))
+        LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            itemsIndexed(results) { i, p ->
+                val selected = i == index
+                val shape = RoundedCornerShape(8.dp)
+                Row(
+                    Modifier.fillMaxWidth().clip(shape)
+                        .background(if (selected) Ds.Raised else Ds.Panel2)
+                        .then(if (selected) Modifier.border(2.dp, Ds.Accent, shape) else Modifier)
+                        .clickable { if (selected) AppState.installMod(p) else AppState.sheetIndex.value = i }
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UrlArt(p.iconUrl, Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)))
+                    Column(Modifier.weight(1f)) {
+                        T(p.title, size = 14.sp, weight = 600)
+                        T(p.description, size = 11.sp, color = Ds.Muted)
+                    }
+                    T(compact(p.downloads), size = 11.sp, color = Ds.Muted)
+                }
+            }
+        }
     }
 }

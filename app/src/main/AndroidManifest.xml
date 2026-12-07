@@ -41,5 +41,16 @@
             android:excludeFromRecents="true"
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation" />
+
+        <!-- hands downloaded or picked .mrpack files to Zalith's importer -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="io.github.chestds.launcher.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

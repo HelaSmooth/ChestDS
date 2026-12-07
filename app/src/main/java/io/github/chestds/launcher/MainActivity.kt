@@ -9,6 +9,8 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,9 +22,14 @@ class MainActivity : ComponentActivity() {
     private var hasAccess by mutableStateOf(false)
     private var zalith by mutableStateOf(false)
 
+    private val pickMrpack = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) sendToZalith(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        AppState.app = applicationContext
         setContent {
             TopRoot(hasAccess = hasAccess, zalithInstalled = zalith, onGrantAccess = ::askForAccess)
         }
@@ -31,6 +38,8 @@ class MainActivity : ComponentActivity() {
                 when (cmd) {
                     Command.Play -> Displays.startZalith(this@MainActivity, displayId())
                     Command.Quit -> moveTaskToBack(true)
+                    Command.PickMrpack -> pickMrpack.launch(arrayOf("application/zip", "application/x-modrinth-modpack+zip", "application/octet-stream"))
+                    is Command.ImportMrpack -> sendToZalith(FileProvider.getUriForFile(this@MainActivity, "$packageName.files", cmd.file))
                 }
             }
         }
@@ -53,6 +62,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun displayId(): Int = display.displayId
+
+    /** Opens a modpack in Zalith's importer, on the top screen. */
+    private fun sendToZalith(uri: Uri) {
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setClassName(ZALITH_PACKAGE, "com.movtery.activity.ImportModpackActivity")
+            .setDataAndType(uri, "application/zip")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val options = android.app.ActivityOptions.makeBasic().setLaunchDisplayId(displayId())
+        runCatching { startActivity(intent, options.toBundle()) }
+            .onFailure { AppState.say("Couldn't open Zalith's importer: ${it.message}") }
+    }
 
     private fun askForAccess() {
         val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))

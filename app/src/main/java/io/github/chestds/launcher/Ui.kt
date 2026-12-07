@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -208,5 +211,83 @@ fun ago(time: Long): String {
         m < 60 * 24 -> "${m / 60} h ago"
         m < 60 * 24 * 2 -> "yesterday"
         else -> "${m / (60 * 24)} days ago"
+    }
+}
+
+/** Picture from the web (Modrinth icons), cached on disk. */
+@Composable
+fun UrlArt(url: String?, modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(null, url) {
+        value = url?.let { u ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(context.cacheDir, "icons/" + u.hashCode().toUInt().toString(16))
+                    if (!f.isFile) {
+                        f.parentFile?.mkdirs()
+                        java.net.URL(u).openStream().use { input -> f.outputStream().use { input.copyTo(it) } }
+                    }
+                    BitmapFactory.decodeFile(f.path)?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
+    val b = bitmap
+    if (b != null) Image(b, null, contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium, modifier = modifier)
+    else Box(modifier.background(Ds.Line))
+}
+
+/** The mockup's dashed outline for "New pack" / "New world". */
+fun Modifier.dashedBorder(width: Dp, color: Color, radius: Dp): Modifier = this.drawBehind {
+    val stroke = width.toPx()
+    drawRoundRect(
+        color = color,
+        topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2),
+        size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius.toPx()),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = stroke,
+            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(stroke * 3, stroke * 2)),
+        ),
+    )
+}
+
+/** The mockup's "+" (24-unit grid, round caps). */
+@Composable
+fun PlusIcon(size: Dp, color: Color = Ds.Accent) {
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val u = this.size.width / 24f
+        val s = androidx.compose.ui.graphics.drawscope.Stroke(width = 2 * u, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(color, androidx.compose.ui.geometry.Offset(12 * u, 5 * u), androidx.compose.ui.geometry.Offset(12 * u, 19 * u), s.width, s.cap)
+        drawLine(color, androidx.compose.ui.geometry.Offset(5 * u, 12 * u), androidx.compose.ui.geometry.Offset(19 * u, 12 * u), s.width, s.cap)
+    }
+}
+
+/** The mockup's search box: magnifier + borderless text field on a raised pill. */
+@Composable
+fun SearchField(value: String, placeholder: String, width: Dp, onChange: (String) -> Unit, onSubmit: (String) -> Unit = {}) {
+    Row(
+        Modifier.height(36.dp).clip(RoundedCornerShape(8.dp)).background(Ds.Raised).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(14.dp)) {
+            val u = this.size.width / 24f
+            drawCircle(Ds.Muted, radius = 7 * u, center = androidx.compose.ui.geometry.Offset(11 * u, 11 * u), style = androidx.compose.ui.graphics.drawscope.Stroke(2 * u))
+            drawLine(Ds.Muted, androidx.compose.ui.geometry.Offset(20 * u, 20 * u), androidx.compose.ui.geometry.Offset(16.5f * u, 16.5f * u), 2 * u)
+        }
+        Box(Modifier.width(width), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) T(placeholder, size = 13.sp, color = Ds.Muted)
+            androidx.compose.foundation.text.BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                singleLine = true,
+                textStyle = TextStyle(fontFamily = Ds.Body, fontSize = 13.sp, color = Ds.Text),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Ds.Accent),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSubmit(value) }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }

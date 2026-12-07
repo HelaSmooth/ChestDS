@@ -1,7 +1,10 @@
 package io.github.chestds.launcher
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
+import android.view.InputDevice
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,12 +30,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 const val TOP_WIDTH = 960f
 
@@ -71,14 +77,30 @@ private fun TopBar(left: @Composable () -> Unit, right: @Composable () -> Unit) 
     ) { left(); right() }
 }
 
+/** "Wi-Fi · 58% · 4:26 PM" */
 @Composable
 private fun Status() {
     val context = LocalContext.current
     val time = clockText()
     val battery = (context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
         .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-    T("$battery% · $time", size = 13.sp, color = Ds.Muted)
+    val cm = context.getSystemService(ConnectivityManager::class.java)
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+    val net = when {
+        caps == null -> "Offline"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile data"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+        else -> "Online"
+    }
+    T("$net · $battery% · $time", size = 13.sp, color = Ds.Muted)
 }
+
+/** The connected gamepad's name, e.g. "Odin Controller". */
+private fun controllerName(): String? = InputDevice.getDeviceIds().asSequence()
+    .mapNotNull { InputDevice.getDevice(it) }
+    .firstOrNull { d -> !d.isVirtual && (d.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD }
+    ?.name
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -90,6 +112,9 @@ private fun HomeTop() {
     val pack = packs.getOrNull(index) ?: return
     val on = mods.filter { it.enabled }
     val lastWorld = worlds.firstOrNull()
+    val renderer by produceState("", pack.dir) { value = withContext(Dispatchers.IO) { pack.renderer() } }
+    val controlify = on.any { it.id == "controlify" }
+    val controller = controllerName()
 
     Column(Modifier.fillMaxSize()) {
         TopBar(
@@ -101,14 +126,14 @@ private fun HomeTop() {
             horizontalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             FileArt(
-                pack.latestScreenshot(),
+                pack.art(),
                 Modifier.width(360.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Ds.Raised),
             )
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 T("SELECTED PACK", size = 13.sp, color = Ds.Muted)
                 T(pack.name, size = 44.sp, weight = 700, display = true, maxLines = 2)
                 T(
-                    "Minecraft ${pack.minecraft} · ${pack.loader}" + if (mods.isNotEmpty()) " · ${on.size} mods" else "",
+                    "Minecraft ${pack.minecraft} · ${pack.loader}" + if (pack.loaderId != null) " · ${on.size} mods" else "",
                     size = 15.sp, color = Ds.Soft,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxLines = 2) {
@@ -118,10 +143,14 @@ private fun HomeTop() {
                 Spacer(Modifier.weight(1f))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     T(
-                        if (lastWorld != null) "Last world: ${lastWorld.name} · played ${ago(lastWorld.lastPlayed)}" else "No worlds yet",
+                        if (lastWorld != null) "Last world: ${lastWorld.name} · played ${ago(lastWorld.lastPlayed)}" else "Last world: none yet",
                         size = 13.sp, color = Ds.Muted,
                     )
-                    T("Starts in Zalith Launcher", size = 13.sp, color = Ds.Muted)
+                    T(
+                        "Renderer: $renderer · Controller: " +
+                            (controller ?: "none connected") + if (controller != null && controlify) " (Controlify)" else "",
+                        size = 13.sp, color = Ds.Muted,
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     PrimaryButton("Play", "A") { AppState.play() }
@@ -139,8 +168,9 @@ private fun PackTop() {
     val sel by AppState.worldIndex.collectAsState()
     val focus by AppState.packFocus.collectAsState()
     val list = rememberLazyListState()
-    LaunchedEffect(sel) { if (worlds.isNotEmpty()) list.animateScrollToItem(maxOf(0, sel - 2)) }
+    LaunchedEffect(sel) { list.animateScrollToItem(maxOf(0, sel - 2)) }
     val world = worlds.getOrNull(sel)
+    val active = focus == PackFocus.WORLDS
 
     Column(Modifier.fillMaxSize()) {
         TopBar(
@@ -156,31 +186,21 @@ private fun PackTop() {
             Modifier.weight(1f).padding(start = 32.dp, end = 32.dp, top = 4.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            if (worlds.isEmpty()) {
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Ds.Panel2),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        T("No worlds in this pack yet", size = 22.sp, display = true, weight = 700)
-                        PrimaryButton("Play", "A", height = 46.dp) { AppState.play() }
-                    }
-                }
-                return@Row
-            }
             LazyColumn(Modifier.width(380.dp).fillMaxHeight(), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(worlds) { i, w ->
                     val selected = i == sel
                     val shape = RoundedCornerShape(12.dp)
+                    val info by produceState<WorldInfo?>(null, w.dir, w.lastPlayed) { value = withContext(Dispatchers.IO) { WorldReader.read(w) } }
                     Row(
                         Modifier.fillMaxWidth().clip(shape)
                             .background(if (selected) Ds.Raised else Ds.Panel2)
                             .border(
-                                if (selected && focus == PackFocus.WORLDS) 3.dp else 2.dp,
-                                if (selected && focus == PackFocus.WORLDS) Ds.Accent else if (selected) Ds.Line2 else Ds.Line,
+                                if (selected && active) 3.dp else 2.dp,
+                                if (selected && active) Ds.Accent else if (selected) Ds.Line2 else Ds.Line,
                                 shape,
                             )
                             .clickable {
+                                if (selected && active) AppState.play()
                                 AppState.packFocus.value = PackFocus.WORLDS
                                 AppState.worldIndex.value = i
                             }
@@ -188,11 +208,26 @@ private fun PackTop() {
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FileArt(w.icon, Modifier.size(96.dp, 60.dp).clip(RoundedCornerShape(8.dp)), pixelated = true)
+                        FileArt(w.icon, Modifier.size(96.dp, 60.dp).clip(RoundedCornerShape(8.dp)).background(Ds.Line), pixelated = true)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            T(w.name, weight = 600)
-                            T("played ${ago(w.lastPlayed)}", size = 12.sp, color = Ds.Muted)
+                            T(info?.displayName ?: w.name, weight = 600)
+                            T("${info?.mode ?: "…"} · played ${ago(w.lastPlayed)}", size = 12.sp, color = Ds.Muted)
                         }
+                    }
+                }
+                item {
+                    val selected = sel == worlds.size
+                    val shape = RoundedCornerShape(12.dp)
+                    Row(
+                        Modifier.fillMaxWidth().clip(shape)
+                            .dashedBorder(2.dp, if (selected && active) Ds.Accent else Ds.Line2, 12.dp)
+                            .clickable { AppState.packFocus.value = PackFocus.WORLDS; AppState.worldIndex.value = worlds.size; AppState.play() }
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PlusIcon(18.dp)
+                        T("New world", color = Ds.Soft)
                     }
                 }
             }
@@ -201,17 +236,50 @@ private fun PackTop() {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 FileArt(
-                    pack.latestScreenshot() ?: world?.icon,
-                    Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(10.dp)).background(Ds.Raised),
+                    pack.art() ?: world?.icon,
+                    Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(10.dp)).background(Ds.Raised),
                 )
-                T(world?.name.orEmpty(), size = 26.sp, display = true, weight = 700)
-                T("Last played ${ago(world?.lastPlayed ?: 0)}", size = 13.sp, color = Ds.Muted)
-                Spacer(Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PrimaryButton("Play", if (focus == PackFocus.WORLDS) "A" else null, height = 46.dp) { AppState.play() }
+                if (world == null) {
+                    T("New world", size = 26.sp, display = true, weight = 700)
+                    T("Press Play and create it in Minecraft. It will show up here.", size = 13.sp, color = Ds.Muted, maxLines = 3)
+                    Spacer(Modifier.weight(1f))
+                    Row { MockButton("A  Play", primary = true) { AppState.play() } }
+                } else {
+                    val info by produceState<WorldInfo?>(null, world.dir, world.lastPlayed) { value = withContext(Dispatchers.IO) { WorldReader.read(world) } }
+                    T(info?.displayName ?: world.name, size = 26.sp, display = true, weight = 700)
+                    val facts = listOfNotNull(
+                        info?.mode,
+                        info?.seed?.let { "Seed $it" },
+                        info?.position?.let { "Last at $it" },
+                    ).joinToString(" · ")
+                    T(
+                        (if (facts.isNotEmpty()) "$facts. " else "") + "Backups are taken before every mod change.",
+                        size = 13.sp, color = Ds.Muted, maxLines = 4,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MockButton("A  Play", primary = true) { AppState.play() }
+                        MockButton("Y  Back up") { AppState.backUp(world) }
+                        MockButton("Copy to another pack") { AppState.openSheet(Sheet.CopyWorld(world)) }
+                    }
                 }
             }
         }
+    }
+}
+
+/** The pack screen's 46-high buttons, labelled with their key like the mockup ("A  Play"). */
+@Composable
+fun MockButton(label: String, primary: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        Modifier.height(46.dp).clip(shape)
+            .then(if (primary) Modifier.background(Ds.Accent) else Modifier.border(2.dp, Ds.Line2, shape))
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (primary) 22.dp else 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        T(label, size = 14.sp, color = if (primary) Ds.OnAccent else Ds.Text, weight = if (primary) 600 else 400)
     }
 }
 
