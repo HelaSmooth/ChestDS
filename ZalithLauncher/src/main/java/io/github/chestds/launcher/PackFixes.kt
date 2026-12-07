@@ -19,6 +19,34 @@ object PackFixes {
     fun beforeLaunch(context: Context, packDir: File) {
         runCatching { memorySettings(context, packDir) }
         runCatching { controlifyMixedInput(packDir) }
+        runCatching { framePacing(packDir) }
+    }
+
+    /**
+     * Once per pack: VSync on and a 120 fps cap. A 60 cap without VSync left one frame in ten to
+     * five a whole screen refresh late on the Thor (the game's timer drifts against the 60 Hz
+     * screen); with VSync the screen sets the pace, and 120 rather than unlimited saves heat.
+     * Measured: 59.8 fps with 0.1% of frames late. Done once, so the player's later choices stay.
+     * A pack that has never run has the game's own defaults (VSync on, 120), so it's left alone.
+     */
+    private fun framePacing(packDir: File) {
+        val options = File(packDir, "options.txt")
+        val done = File(packDir, "ZalithLauncher/chestds-frame-pacing")
+        if (!options.isFile || done.isFile) return
+        val lines = options.readLines()
+        val out = lines.map { line ->
+            when {
+                line.startsWith("enableVsync:") -> "enableVsync:true"
+                line.startsWith("maxFps:") -> {
+                    val fps = line.substringAfter(':').trim().toIntOrNull() ?: 120
+                    if (fps < 120 || fps >= 260) "maxFps:120" else line
+                }
+                else -> line
+            }
+        }
+        if (out != lines) options.writeText(out.joinToString("\n", postfix = "\n"))
+        done.parentFile?.mkdirs()
+        done.writeText("VSync on and 120 fps cap set once by ChestDS\n")
     }
 
     /**

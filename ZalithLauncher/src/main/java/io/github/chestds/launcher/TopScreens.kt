@@ -169,6 +169,7 @@ private fun HomeTop() {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     PrimaryButton("Play", "A") { AppState.play() }
                     SecondaryButton("Worlds and mods", "X") { AppState.openPack() }
+                    SecondaryButton("Delete pack", null) { AppState.askDelete(pack) }
                 }
             }
         }

@@ -109,7 +109,7 @@ private fun HomeBottom() {
             }
         }
         when (tab) {
-            HomeTab.PACKS -> HintBar("A" to "Select", "Y" to "Edit pack", "Start" to "Play")
+            HomeTab.PACKS -> HintBar("A" to "Select", "Y" to "Edit pack", "Select" to "Delete pack", "Start" to "Play")
             HomeTab.GET_PACKS -> HintBar("A" to "Install", "B" to "Back")
             HomeTab.SETTINGS -> HintBar("◀ ▶" to "Change", "B" to "Back")
         }
@@ -240,8 +240,8 @@ private fun SettingsPanel() {
     val renderer = remember(version) { Settings.rendererName() }
     val memory = remember(version) { Settings.memoryText() }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ChangeRow("Renderer", renderer, sel == 0) { AppState.settingIndex.value = 0; AppState.changeSetting(0, 1) }
-        ChangeRow("Memory for the game", memory, sel == 1) { AppState.settingIndex.value = 1; AppState.changeSetting(1, 1) }
+        ChangeRow("Renderer", renderer, sel == 0) { dir -> AppState.settingIndex.value = 0; if (dir != 0) AppState.changeSetting(0, dir) }
+        ChangeRow("Memory for the game", memory, sel == 1) { dir -> AppState.settingIndex.value = 1; if (dir != 0) AppState.changeSetting(1, dir) }
         Column(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingRow("Player", Settings.playerName())
             SettingRow("Game folder", GAME_DIR.path)
@@ -252,20 +252,26 @@ private fun SettingsPanel() {
     }
 }
 
-/** A setting the D-pad changes: left/right (or A) steps through its values. */
+/**
+ * A setting the D-pad changes: left/right steps through its values. On the touch screen ◀ steps
+ * back and ▶ forward; the rest of the row selects it. [onStep] gets -1, 1, or 0 for select.
+ */
 @Composable
-private fun ChangeRow(label: String, value: String, selected: Boolean, onClick: () -> Unit) {
+private fun ChangeRow(label: String, value: String, selected: Boolean, onStep: (Int) -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape)
             .background(if (selected) Ds.Raised else Ds.Panel2)
             .border(if (selected) 2.dp else 1.dp, if (selected) Ds.Accent else Ds.Line, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .clickable { onStep(0) }
+            .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        T(label, size = 14.sp, color = Ds.Soft, modifier = Modifier.weight(1f))
-        T("◀  $value  ▶", size = 15.sp, weight = 600, color = if (selected) Ds.Text else Ds.Soft)
+        T(label, size = 14.sp, color = Ds.Soft, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
+        val color = if (selected) Ds.Text else Ds.Soft
+        Box(Modifier.size(44.dp).clickable { onStep(-1) }, contentAlignment = Alignment.Center) { T("◀", size = 15.sp, weight = 600, color = color) }
+        T(value, size = 15.sp, weight = 600, color = color)
+        Box(Modifier.size(44.dp).clickable { onStep(1) }, contentAlignment = Alignment.Center) { T("▶", size = 15.sp, weight = 600, color = color) }
     }
 }
 
@@ -434,6 +440,18 @@ private fun SheetPanel(sheet: Sheet) {
                     val targets = AppState.copyTargets()
                     if (targets.isEmpty()) T("No other pack runs Minecraft ${AppState.pack()?.minecraft} or newer.", color = Ds.Muted)
                     targets.forEachIndexed { i, p -> Option(p.name, i == index) { AppState.copyWorld(sheet.world, p) } }
+                }
+                is Sheet.DeletePack -> {
+                    val choices = remember(sheet) { AppState.deleteChoices(sheet.pack) }
+                    val worlds = remember(sheet) { sheet.pack.worlds().size }
+                    T("Delete ${sheet.pack.name}?", size = 20.sp, display = true, weight = 700)
+                    T(
+                        "This removes the pack from the Thor: its mods, settings and " +
+                            (if (worlds == 1) "1 world" else "$worlds worlds") +
+                            ". Backups already in ChestDS/backups are kept.",
+                        size = 13.sp, color = Ds.Soft, maxLines = 3,
+                    )
+                    choices.forEachIndexed { i, c -> Option(c.label, i == index) { AppState.chooseDelete(sheet.pack, c) } }
                 }
                 is Sheet.ModDetails -> ModDetails(sheet.mod)
                 Sheet.AddMods -> AddMods(index)

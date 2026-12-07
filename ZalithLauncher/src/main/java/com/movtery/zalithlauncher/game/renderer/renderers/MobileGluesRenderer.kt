@@ -34,6 +34,23 @@ import java.nio.file.StandardCopyOption
 
 private const val TAG = "MobileGluesRenderer"
 
+/**
+ * ChestDS: on GPUs without GL_EXT_multi_draw_indirect (the Thor's Adreno) MobileGlues' emulated
+ * "indirect" multidraw left stretched texture strips and floating water in Sodium's world. Here
+ * it goes behind BaseVertex and Unroll, which use calls the GPU has, in every order that lists
+ * them, so an inherited or stored order can't put it first again.
+ */
+private val INDIRECT_LAST_KEYS = setOf("multidrawOrder", "multidrawOrderElements", "multidrawOrderElementsBaseVertex")
+
+private fun chestdsMultidrawOrder(key: String, value: String): String {
+    if (key !in INDIRECT_LAST_KEYS) return value
+    val order = value.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+    if (!order.remove("indirect")) return value
+    val after = maxOf(order.indexOf("basevertex"), order.indexOf("unroll"))
+    order.add(after + 1, "indirect")
+    return order.joinToString(",")
+}
+
 object MobileGluesRenderer : ConfigurableRenderer {
     override val configSpec = rendererConfigSpec {
         fixedEnv(
@@ -288,7 +305,7 @@ object MobileGluesRenderer : ConfigurableRenderer {
             previousKeys.filter { it !in currentKeys }.forEach(json::remove)
             fields.forEach { (key, value) ->
                 when (value) {
-                    is ConfigScalar.StringValue -> json.put(key, value.value)
+                    is ConfigScalar.StringValue -> json.put(key, chestdsMultidrawOrder(key, value.value))
                     is ConfigScalar.BooleanValue -> json.put(key, value.value)
                     is ConfigScalar.IntValue -> json.put(key, value.value)
                     is ConfigScalar.DoubleValue -> json.put(key, value.value)

@@ -23,6 +23,7 @@ sealed interface Sheet {
     data object NewPack : Sheet
     data class CopyWorld(val world: World) : Sheet
     data class ModDetails(val mod: ModFile) : Sheet
+    data class DeletePack(val pack: Pack) : Sheet
     /** Modrinth browser for the pack tab that is open (mods, resource packs or shaders). */
     data object AddMods : Sheet
     /** New pack > Create your own: pick a Minecraft version, then a loader. */
@@ -257,6 +258,43 @@ object AppState {
                 .onSuccess { say("Copied ${world.name} to ${to.name}") }
                 .onFailure { say("Copy failed: ${it.message}") }
         }
+    }
+
+    // ---- deleting a pack ----
+
+    enum class DeleteChoice(val label: String) { KEEP("Keep it"), BACK_UP("Back up its worlds, then delete"), DELETE("Delete without a backup") }
+
+    /** Keep first, so a stray A press deletes nothing; back up only when there are worlds. */
+    fun deleteChoices(p: Pack): List<DeleteChoice> =
+        if (p.worlds().isEmpty()) listOf(DeleteChoice.KEEP, DeleteChoice.DELETE)
+        else listOf(DeleteChoice.KEEP, DeleteChoice.BACK_UP, DeleteChoice.DELETE)
+
+    fun askDelete(p: Pack) = openSheet(Sheet.DeletePack(p))
+
+    fun chooseDelete(p: Pack, choice: DeleteChoice) {
+        closeSheet()
+        if (choice == DeleteChoice.KEEP) return
+        if (gameRunning()) { say("Quit the game first"); return }
+        say(if (choice == DeleteChoice.BACK_UP) "Backing up ${p.name}'s worlds…" else "Deleting ${p.name}…")
+        io.launch {
+            runCatching {
+                if (choice == DeleteChoice.BACK_UP) p.worlds().forEach { Backups.backUp(p, it) }
+                // the pack's own folder only (mods, worlds, settings); shared game files stay for other packs
+                check(p.dir.parentFile?.name == "versions") { "not a pack folder" }
+                if (!p.dir.deleteRecursively()) error("some files could not be deleted")
+            }.onSuccess {
+                say("Deleted ${p.name}" + if (choice == DeleteChoice.BACK_UP) " · worlds backed up in ChestDS/backups" else "")
+            }.onFailure { say("Delete failed: ${it.message}") }
+            if (mode.value == Mode.PACK) mode.value = Mode.HOME
+            val wasShown = pack()?.dir == p.dir
+            refresh().join()
+            if (wasShown && packs.value.isNotEmpty()) selectPack(0)
+        }
+    }
+
+    private fun gameRunning(): Boolean {
+        val am = app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        return am.runningAppProcesses.orEmpty().any { it.processName == app.packageName + ":game" }
     }
 
     // ---- mods ----
@@ -542,6 +580,7 @@ object AppState {
                     KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER -> pressCard(gridIndex.value)
                     KeyEvent.KEYCODE_BUTTON_Y -> if (gridIndex.value < packs.value.size) openPack(gridIndex.value)
                     KeyEvent.KEYCODE_BUTTON_X -> openPack()
+                    KeyEvent.KEYCODE_BUTTON_SELECT -> packs.value.getOrNull(gridIndex.value)?.let { askDelete(it) }
                     KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> commands.tryEmit(Command.Quit)
                     else -> return false
                 }
@@ -646,6 +685,7 @@ object AppState {
             is Sheet.CopyWorld -> copyTargets().size
             Sheet.AddMods -> modResults.value.size
             Sheet.CreatePack -> if (createVersion.value == null) createVersions.value.size else createLoaders.value.size
+            is Sheet.DeletePack -> deleteChoices(s.pack).size
             else -> 0
         }
         when (code) {
@@ -664,6 +704,7 @@ object AppState {
                     if (mc == null) createVersions.value.getOrNull(sheetIndex.value)?.let(::pickCreateVersion)
                     else createLoaders.value.getOrNull(sheetIndex.value)?.let { createPack(mc, it) }
                 }
+                is Sheet.DeletePack -> deleteChoices(s.pack).getOrNull(sheetIndex.value)?.let { chooseDelete(s.pack, it) }
                 is Sheet.ModDetails -> {
                     val m = current(s.mod)
                     if (updates.value.containsKey(m.file)) updateMod(m) else { toggleMod(m); closeSheet() }
