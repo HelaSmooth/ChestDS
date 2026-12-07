@@ -77,14 +77,19 @@ final class Recipes {
         JsonObject o = new JsonObject();
         o.add("recipes", arr);
         Minecraft mc = Minecraft.getInstance();
-        o.addProperty("canPlace", mc.player != null && mc.player.containerMenu instanceof RecipeBookMenu);
+        o.addProperty("canPlace", mc.player != null && (mc.player.containerMenu instanceof RecipeBookMenu || mc.gui.screen() == null));
         return o;
     }
 
     /** "Move ingredients": the same as clicking the recipe in the recipe book of the open crafting screen. */
     static JsonObject place(int displayId, boolean all) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || displayId < 0 || !(mc.player.containerMenu instanceof RecipeBookMenu menu)) {
+        // the open crafting screen's menu; with no screen open, the inventory's own 2x2 grid (in
+        // Creative the client shows another menu, but the server still has the inventory's)
+        RecipeBookMenu menu = mc.player == null ? null
+            : mc.player.containerMenu instanceof RecipeBookMenu m ? m
+            : mc.gui.screen() == null ? mc.player.inventoryMenu : null;
+        if (mc.player == null || displayId < 0 || menu == null) {
             JsonObject o = new JsonObject();
             o.addProperty("error", "open a crafting table or your inventory first");
             return o;

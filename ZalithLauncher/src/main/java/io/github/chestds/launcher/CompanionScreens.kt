@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -459,8 +460,13 @@ private fun slotSpot(i: Int): Pair<Int, Int> = when {
     i < 9 -> 8 + i * 18 to 142
     i < 36 -> 8 + ((i - 9) % 9) * 18 to 84 + ((i - 9) / 9) * 18
     i < 40 -> 8 to 8 + (39 - i) * 18 // 39 head at the top ... 36 feet at the bottom
-    else -> 77 to 62
+    i == 40 -> 77 to 62
+    i <= 44 -> 98 + ((i - 41) % 2) * 18 to 18 + ((i - 41) / 2) * 18 // the 2x2 crafting grid
+    else -> 154 to 28 // its result
 }
+
+/** The crafting result's index (41-44 are the grid). */
+private const val RESULT_SLOT = 45
 
 private val EMPTY_SLOT_PICTURE = mapOf(39 to "helmet", 38 to "chestplate", 37 to "leggings", 36 to "boots", 40 to "shield")
 
@@ -473,35 +479,77 @@ private fun InventoryTab() {
     val scale = 2.5f
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            // drag an item onto another slot to move it there (or swap, or stack); tap to select
+            // drag an item onto another slot to move it there (or swap, or stack); tap to select.
+            // Hold still on a stack first (as in Pocket Edition) to pick up part of it: one item, then a
+            // green bar fills to the whole stack; drag that onto a slot, or rest on several to share it out.
             var dragFrom by remember { mutableIntStateOf(-1) }
-            var turning by remember { mutableStateOf(false) }
+            var splitCount by remember { mutableIntStateOf(0) }
+            val visited = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
             var dragAt by remember { mutableStateOf(Offset.Zero) }
             val slotsNow = rememberUpdatedState(s.slots)
             Box(
                 Modifier.size(440.dp, 415.dp).pointerInput(Unit) {
                     val unit = 2.5f * density
-                    fun slotAt(o: Offset): Int = (0..40).firstOrNull { i ->
+                    fun slotAt(o: Offset): Int = (0..RESULT_SLOT).firstOrNull { i ->
                         val (gx, gy) = slotSpot(i)
                         val x0 = (gx - 1) * unit; val y0 = (gy - 1) * unit
                         o.x >= x0 && o.x < x0 + 18 * unit && o.y >= y0 && o.y < y0 + 18 * unit
                     } ?: -1
-                    detectDragGestures(
-                        onDragStart = { o ->
-                            val i = slotAt(o); dragFrom = if (i >= 0 && slotsNow.value[i] != null) i else -1; dragAt = o
-                            turning = i < 0 && o.x >= 26 * unit && o.x < 75 * unit && o.y >= 8 * unit && o.y < 78 * unit
-                        },
-                        onDrag = { change, amount ->
-                            if (dragFrom >= 0) { change.consume(); dragAt += amount }
-                            else if (turning) { change.consume(); GameLink.figureTurn = (GameLink.figureTurn - amount.x / (60 * unit)).coerceIn(-1f, 1f) }
-                        },
-                        onDragEnd = {
-                            val to = slotAt(dragAt)
-                            if (dragFrom >= 0 && to >= 0 && to != dragFrom) { GameLink.move(dragFrom, to); sel = to }
-                            dragFrom = -1
-                        },
-                        onDragCancel = { dragFrom = -1 },
-                    )
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val start = down.position
+                        val from = slotAt(start)
+                        val item = if (from >= 0) slotsNow.value[from] else null
+                        if (item == null) {
+                            // dragging across the figure turns it
+                            if (from < 0 && start.x >= 26 * unit && start.x < 75 * unit && start.y >= 8 * unit && start.y < 78 * unit) {
+                                drag(down.id) { ch: androidx.compose.ui.input.pointer.PointerInputChange ->
+                                    val dx = ch.position.x - ch.previousPosition.x
+                                    GameLink.figureTurn = (GameLink.figureTurn - dx / (60 * unit)).coerceIn(-1f, 1f)
+                                    ch.consume()
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+                        val slop = viewConfiguration.touchSlop
+                        val t0 = down.uptimeMillis
+                        var mode = 0 // 0 not yet, 1 whole stack, 2 part of it
+                        var moved = false
+                        var pos = start
+                        var growFrom = 0L
+                        var over = from; var overSince = t0
+                        while (true) {
+                            val ev = withTimeoutOrNull(16L) { awaitPointerEvent() }
+                            val ch = ev?.changes?.firstOrNull { it.id == down.id }
+                            val now = ch?.uptimeMillis ?: android.os.SystemClock.uptimeMillis()
+                            if (ch != null) {
+                                pos = ch.position
+                                if (!moved && (pos - start).getDistance() > slop) moved = true
+                                if (mode == 0 && moved) { mode = 1; dragFrom = from }
+                                if (mode != 0) ch.consume()
+                                if (!ch.pressed) break
+                            }
+                            if (mode == 0 && from != RESULT_SLOT && item.count > 1 && now - t0 >= 300) {
+                                mode = 2; dragFrom = from; splitCount = 1; growFrom = now + 300
+                            }
+                            if (mode == 2 && !moved && now > growFrom) {
+                                splitCount = (1 + ((item.count - 1) * ((now - growFrom) / 1200f)).toInt()).coerceAtMost(item.count)
+                            }
+                            if (mode == 2 && moved) {
+                                val o = slotAt(pos)
+                                if (o != over) { over = o; overSince = now }
+                                else if (o >= 0 && o != from && o != RESULT_SLOT && o !in visited && now - overSince >= 120) visited.add(o)
+                            }
+                            dragAt = pos
+                        }
+                        val to = slotAt(pos)
+                        if (mode == 1 && to >= 0 && to != from && to != RESULT_SLOT) { GameLink.move(from, to); sel = to }
+                        if (mode == 2) {
+                            if (to >= 0 && to != from && to != RESULT_SLOT && to !in visited) visited.add(to)
+                            if (visited.isNotEmpty()) { GameLink.spread(from, visited.toList(), splitCount); sel = visited.last() }
+                        }
+                        dragFrom = -1; splitCount = 0; visited.clear()
+                    }
                 },
             ) {
                 bg?.let { img ->
@@ -516,29 +564,40 @@ private fun InventoryTab() {
                         drawImage(img, IntOffset.Zero, IntSize(img.width, img.height), IntOffset.Zero, IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
                     }
                 } ?: PlayerFigure(s.player, s.armor)
-                for (i in 0..40) {
+                for (i in 0..RESULT_SLOT) {
                     val (gx, gy) = slotSpot(i)
-                    val item = s.slots[i].takeIf { i != dragFrom }
+                    val whole = s.slots[i]
+                    val item = whole.takeIf { i != dragFrom || (whole != null && splitCount in 1 until whole.count) }
+                    val shown = if (i == dragFrom && splitCount > 0) (whole?.count ?: 0) - splitCount else item?.count ?: 0
                     Box(
                         Modifier.offset((gx * scale).dp, (gy * scale).dp).size(40.dp).tap {
-                            if (item != null) { sel = i; if (i < 9) GameLink.selectHotbar(i) }
+                            // tapping the result crafts all you can into the inventory, as shift-click does
+                            if (i == RESULT_SLOT) { if (item != null) GameLink.craft() }
+                            else if (item != null) { sel = i; if (i < 9) GameLink.selectHotbar(i) }
                         },
                     ) {
                         if (item != null) ItemIcon(item.id, 40.dp)
                         else EMPTY_SLOT_PICTURE[i]?.let { Pixel(GameAssets.texture("gui/sprites/container/slot/$it"), 40.dp, alpha = 0.55f) }
                         if (item != null && i == sel) Box(Modifier.size(40.dp).background(Color.White.copy(alpha = 0.45f)))
-                        if (item != null && item.count > 1) {
-                            val text = item.count.toString()
+                        if (item != null && shown > 1) {
+                            val text = shown.toString()
                             McText(text, Modifier.offset(42.dp - mcWidth(text) - 2.dp, 26.dp))
                         }
+                        if (i == dragFrom && splitCount > 0 && whole != null) {
+                            // how much is picked up, as Pocket Edition's green bar
+                            Box(Modifier.offset(5.dp, 32.5.dp).size(32.5.dp, 5.dp).background(Color.Black))
+                            Box(Modifier.offset(5.dp, 32.5.dp).size(32.5.dp * (splitCount.toFloat() / whole.count), 2.5.dp).background(Color(0xFF55FF55)))
+                        }
+                        if (i in visited) Box(Modifier.size(40.dp).background(Color.White.copy(alpha = 0.45f)))
                     }
                 }
                 // the item being dragged follows the finger, as the game's cursor carries it
                 s.slots[dragFrom]?.let { item ->
                     val d = androidx.compose.ui.platform.LocalDensity.current
+                    val n = if (splitCount > 0) splitCount else item.count
                     Box(Modifier.offset(with(d) { dragAt.x.toDp() } - 20.dp, with(d) { dragAt.y.toDp() } - 20.dp).size(40.dp)) {
                         ItemIcon(item.id, 40.dp)
-                        if (item.count > 1) McText(item.count.toString(), Modifier.offset(42.dp - mcWidth(item.count.toString()) - 2.dp, 26.dp))
+                        if (n > 1) McText(n.toString(), Modifier.offset(42.dp - mcWidth(n.toString()) - 2.dp, 26.dp))
                     }
                 }
             }

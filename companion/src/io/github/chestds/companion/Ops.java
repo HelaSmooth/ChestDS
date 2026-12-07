@@ -58,7 +58,13 @@ final class Ops {
             case "say" -> onGame(() -> say(req.get("text").getAsString()));
             case "drop" -> onGame(() -> drop(req.get("slot").getAsInt(), req.has("all") && req.get("all").getAsBoolean()));
             case "sort" -> onGame(Ops::sort);
+            case "craft" -> onGame(Ops::craft);
             case "move" -> onGame(() -> move(req.get("from").getAsInt(), req.get("to").getAsInt()));
+            case "spread" -> {
+                int[] to = new int[req.getAsJsonArray("to").size()];
+                for (int k = 0; k < to.length; k++) to[k] = req.getAsJsonArray("to").get(k).getAsInt();
+                yield onGame(() -> spread(req.get("from").getAsInt(), to, req.get("count").getAsInt()));
+            }
             case "map" -> onGame(() -> map(req.has("radius") ? req.get("radius").getAsInt() : 64,
                 req.has("cx") ? req.get("cx").getAsInt() : Integer.MIN_VALUE, req.has("cz") ? req.get("cz").getAsInt() : Integer.MIN_VALUE));
             // read straight from the loaded chunks on this thread, as minimap mods do, so the
@@ -140,6 +146,17 @@ final class Ops {
             if (s.isDamageableItem() && s.isDamaged()) {
                 e.addProperty("durability", 1f - (float) s.getDamageValue() / s.getMaxDamage());
             }
+            slots.add(e);
+        }
+        // the 2x2 crafting grid (41-44) and its result (45), from the player's own inventory menu
+        for (int i = 41; i <= 45; i++) {
+            ItemStack s = p.inventoryMenu.getSlot(menuSlot(i)).getItem();
+            if (s.isEmpty()) continue;
+            JsonObject e = new JsonObject();
+            e.addProperty("i", i);
+            e.addProperty("id", BuiltInRegistries.ITEM.getKey(s.getItem()).toString());
+            e.addProperty("n", s.getCount());
+            e.addProperty("name", s.getHoverName().getString());
             slots.add(e);
         }
         o.add("slots", slots);
@@ -247,7 +264,16 @@ final class Ops {
         if (i < 9) return 36 + i;
         if (i < 36) return i;
         if (i < 40) return 8 - (i - 36);
-        return 45;
+        if (i == 40) return 45;
+        if (i <= 44) return i - 40; // crafting grid
+        return 0;                   // crafting result
+    }
+
+    static final int RESULT = 45;
+
+    /** The stack at an index: 0-40 the inventory, 41-44 the crafting grid, 45 its result. */
+    private static ItemStack at(LocalPlayer p, int i) {
+        return i <= 40 ? p.getInventory().getItem(i) : p.inventoryMenu.getSlot(menuSlot(i)).getItem();
     }
 
     /**
@@ -270,14 +296,13 @@ final class Ops {
         if (p.hasInfiniteMaterials()) {
             // Creative: a survival-inventory throw would also count as a creative drop on the
             // server and drop the item twice; do what the Creative inventory screen does instead
-            Inventory inv = p.getInventory();
-            ItemStack stack = inv.getItem(slot);
+            if (slot == RESULT) return ok();
+            ItemStack stack = at(p, slot);
             if (stack.isEmpty()) return ok();
             int n = all ? stack.getCount() : 1;
             ItemStack dropped = stack.copyWithCount(n);
             ItemStack left = stack.copyWithCount(stack.getCount() - n);
-            inv.setItem(slot, left);
-            mc.gameMode.handleCreativeModeItemAdd(left, menuSlot(slot));
+            creativeSet(p, slot, left);
             mc.gameMode.handleCreativeModeItemDrop(dropped);
             return ok();
         }
@@ -287,18 +312,70 @@ final class Ops {
 
     /** Creative: set a slot the way the Creative inventory screen does (a survival click would be counted twice). */
     private static void creativeSet(LocalPlayer p, int slot, ItemStack stack) {
-        p.getInventory().setItem(slot, stack);
+        if (slot <= 40) p.getInventory().setItem(slot, stack);
+        else p.inventoryMenu.getSlot(menuSlot(slot)).set(stack);
         Minecraft.getInstance().gameMode.handleCreativeModeItemAdd(stack, menuSlot(slot));
+    }
+
+    /** Creative: craft once from the 2x2 grid into [to], using up one of each ingredient as crafting does. */
+    private static JsonObject creativeCraft(LocalPlayer p, int to) {
+        ItemStack result = at(p, RESULT).copy();
+        if (result.isEmpty()) return ok();
+        ItemStack b = at(p, to).copy();
+        if (!b.isEmpty() && !(ItemStack.isSameItemSameComponents(result, b) && b.getCount() + result.getCount() <= b.getMaxStackSize())) {
+            return error("no room there");
+        }
+        if (b.isEmpty()) b = result; else b.grow(result.getCount());
+        for (int i = 41; i <= 44; i++) {
+            ItemStack g = at(p, i).copy();
+            if (g.isEmpty()) continue;
+            ItemStack left = g.getItem().getCraftingRemainder() == null ? ItemStack.EMPTY : g.getItem().getCraftingRemainder().create();
+            g.shrink(1);
+            creativeSet(p, i, g.isEmpty() ? left : g);
+        }
+        creativeSet(p, to, b);
+        return ok();
+    }
+
+    /** Tapping the crafting result: as shift-clicking it, crafted into the inventory (Creative: once). */
+    private static JsonObject craft() {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null || !inventoryFree(p)) return error("close the open screen first");
+        if (at(p, RESULT).isEmpty()) return ok();
+        if (p.hasInfiniteMaterials()) {
+            ItemStack r = at(p, RESULT);
+            int to = -1;
+            for (int i : new int[]{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35}) {
+                ItemStack s = at(p, i);
+                if (!s.isEmpty() && ItemStack.isSameItemSameComponents(s, r) && s.getCount() + r.getCount() <= s.getMaxStackSize()) { to = i; break; }
+            }
+            if (to < 0) for (int i = 0; i < 36; i++) if (at(p, i).isEmpty()) { to = i; break; }
+            if (to < 0) return error("inventory full");
+            return creativeCraft(p, to);
+        }
+        click(p, 0, 0, ContainerInput.QUICK_MOVE);
+        return ok();
     }
 
     /** Moves the stack in [from] to [to]: into an empty slot, onto the same item, or swapping with another. */
     private static JsonObject move(int from, int to) {
         LocalPlayer p = Minecraft.getInstance().player;
         if (p == null || !inventoryFree(p)) return error("close the open screen first");
-        if (from == to || from < 0 || to < 0 || from > 40 || to > 40) return ok();
-        Inventory inv = p.getInventory();
+        if (from == to || from < 0 || to < 0 || from > RESULT || to >= RESULT) return ok();
+        if (from == RESULT) {
+            // taking the result crafts it: only onto an empty slot or the same item with room
+            ItemStack r = at(p, RESULT), b = at(p, to);
+            if (r.isEmpty()) return ok();
+            if (!b.isEmpty() && !(ItemStack.isSameItemSameComponents(r, b) && b.getCount() + r.getCount() <= b.getMaxStackSize())) {
+                return error("no room there");
+            }
+            if (p.hasInfiniteMaterials()) return creativeCraft(p, to);
+            click(p, 0, 0, ContainerInput.PICKUP);
+            click(p, menuSlot(to), 0, ContainerInput.PICKUP);
+            return ok();
+        }
         if (p.hasInfiniteMaterials()) {
-            ItemStack a = inv.getItem(from).copy(), b = inv.getItem(to).copy();
+            ItemStack a = at(p, from).copy(), b = at(p, to).copy();
             if (a.isEmpty()) return ok();
             if (!b.isEmpty() && ItemStack.isSameItemSameComponents(a, b)) {
                 int room = Math.max(0, b.getMaxStackSize() - b.getCount());
@@ -314,6 +391,57 @@ final class Ops {
         }
         click(p, menuSlot(from), 0, ContainerInput.PICKUP);
         click(p, menuSlot(to), 0, ContainerInput.PICKUP);
+        if (!p.inventoryMenu.getCarried().isEmpty()) click(p, menuSlot(from), 0, ContainerInput.PICKUP);
+        return ok();
+    }
+
+    /**
+     * Puts [count] items from [from] into the slots [to], shared out evenly (the rest stays), as
+     * holding a stack in Pocket Edition and dragging it, or right-clicking one by one in Java.
+     * Slots holding a different item are skipped.
+     */
+    private static JsonObject spread(int from, int[] to, int count) {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null || !inventoryFree(p)) return error("close the open screen first");
+        if (from < 0 || from >= RESULT || count <= 0) return ok();
+        ItemStack a = at(p, from);
+        if (a.isEmpty()) return ok();
+        java.util.List<Integer> targets = new java.util.ArrayList<>();
+        for (int t : to) {
+            if (t < 0 || t >= RESULT || t == from || targets.contains(t)) continue;
+            ItemStack b = at(p, t);
+            if (b.isEmpty() || (ItemStack.isSameItemSameComponents(a, b) && b.getCount() < b.getMaxStackSize())) targets.add(t);
+        }
+        if (targets.isEmpty()) return ok();
+        count = Math.min(count, a.getCount());
+        int each = Math.max(1, count / targets.size());
+        if (p.hasInfiniteMaterials()) {
+            ItemStack left = a.copy();
+            int given = 0;
+            for (int t : targets) {
+                if (given >= count || left.isEmpty()) break;
+                ItemStack b = at(p, t).copy();
+                int n = Math.min(each, count - given);
+                n = Math.min(n, b.isEmpty() ? left.getMaxStackSize() : b.getMaxStackSize() - b.getCount());
+                if (n <= 0) continue;
+                b = b.isEmpty() ? left.copyWithCount(n) : b.copyWithCount(b.getCount() + n);
+                left.shrink(n); given += n;
+                creativeSet(p, t, b);
+            }
+            creativeSet(p, from, left.isEmpty() ? ItemStack.EMPTY : left);
+            return ok();
+        }
+        // pick the stack up, place one at a time with right clicks, put the rest back
+        click(p, menuSlot(from), 0, ContainerInput.PICKUP);
+        int given = 0;
+        for (int t : targets) {
+            for (int k = 0; k < each && given < count && !p.inventoryMenu.getCarried().isEmpty(); k++) {
+                int before = p.inventoryMenu.getCarried().getCount();
+                click(p, menuSlot(t), 1, ContainerInput.PICKUP);
+                if (p.inventoryMenu.getCarried().getCount() >= before) break; // that slot took nothing
+                given++;
+            }
+        }
         if (!p.inventoryMenu.getCarried().isEmpty()) click(p, menuSlot(from), 0, ContainerInput.PICKUP);
         return ok();
     }

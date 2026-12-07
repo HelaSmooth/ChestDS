@@ -130,10 +130,13 @@ object MobileGluesRenderer : ConfigurableRenderer {
             id = "multidrawOrderElementsBaseVertex",
             title = "glMultiDrawElementsBaseVertex",
             description = R.string.renderer_config_mg_multidraw_exception_desc,
-            default = listOf(
-                "multibasevertex", "multiindirect", "indirect", "basevertex", "unroll", "compute"
-            ),
-            defaultEnabled = false,
+            // ChestDS: Sodium draws the world with this call. On GPUs without
+            // GL_EXT_multi_draw_indirect (the Thor's Adreno) the emulated "indirect" path left
+            // stretched texture strips and floating water in the world; BaseVertex uses calls the
+            // GPU has, so it comes before the indirect ones (every option must be listed; the first
+            // that works is used, and BaseVertex always works on GLES 3.2).
+            default = listOf("multibasevertex", "basevertex", "unroll", "compute", "multiindirect", "indirect"),
+            defaultEnabled = true,
             inheritFrom = "multidrawOrder",
             nativeValue = "multibasevertex"
         ) {

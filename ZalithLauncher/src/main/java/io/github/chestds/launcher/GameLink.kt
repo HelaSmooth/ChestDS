@@ -505,6 +505,9 @@ object GameLink {
     fun sort() = act(JSONObject().put("op", "sort"))
     fun move(from: Int, to: Int) = act(JSONObject().put("op", "move").put("from", from).put("to", to))
     fun drop(slot: Int) = act(JSONObject().put("op", "drop").put("slot", slot))
+    fun craft() = act(JSONObject().put("op", "craft"))
+    fun spread(from: Int, to: List<Int>, count: Int) =
+        act(JSONObject().put("op", "spread").put("from", from).put("to", org.json.JSONArray(to)).put("count", count))
     fun say(text: String) = act(JSONObject().put("op", "say").put("text", text))
     fun place(recipe: Int, then: (String?) -> Unit) =
         act(JSONObject().put("op", "place").put("recipe", recipe)) { then(it?.optString("error")?.ifEmpty { null }) }
