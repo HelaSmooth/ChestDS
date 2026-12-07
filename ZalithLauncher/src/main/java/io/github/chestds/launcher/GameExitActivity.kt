@@ -33,6 +33,11 @@ class GameExitActivity : ComponentActivity() {
         val code = intent.getIntExtra(EXTRA_CODE, 0)
         val signal = intent.getBooleanExtra(EXTRA_SIGNAL, false)
         val saved = intent.getStringExtra(EXTRA_LOG)?.let(::keepLog)
+        // Controlify that ChestDS added and that broke this pack: off again, so the next Play works
+        val controlify = if (saved == null) ControlifyAuto.Undo.NONE else runCatching {
+            val pack = File(ControlifyAuto.lastPackFile.readText().trim())
+            ControlifyAuto.undoAfterCrash(pack, saved)
+        }.getOrDefault(ControlifyAuto.Undo.NONE)
         setContent {
             DesignCanvas(TOP_WIDTH) {
                 Box(Modifier.fillMaxSize().padding(48.dp), contentAlignment = Alignment.Center) {
@@ -44,6 +49,17 @@ class GameExitActivity : ComponentActivity() {
                         ChestArt(Modifier.size(96.dp).clip(RoundedCornerShape(16.dp)))
                         T("The game closed unexpectedly", size = 30.sp, display = true, weight = 700)
                         T(if (signal) "Stopped by signal $code" else "Exit code $code", size = 15.sp, color = Ds.Soft)
+                        when (controlify) {
+                            ControlifyAuto.Undo.TRY_OLDER -> T(
+                                "This version of Controlify doesn't work with this pack. Press Play again and ChestDS will try an older one.",
+                                size = 15.sp, color = Ds.Amber, weight = 600, maxLines = 3,
+                            )
+                            ControlifyAuto.Undo.OFF -> T(
+                                "Controlify doesn't work with this pack, so ChestDS turned it off. Press Play again to start without it.",
+                                size = 15.sp, color = Ds.Amber, weight = 600, maxLines = 3,
+                            )
+                            ControlifyAuto.Undo.NONE -> Unit
+                        }
                         if (saved != null) T("Game log saved to ${saved.path}", size = 13.sp, color = Ds.Muted, maxLines = 2)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             PrimaryButton("Back to ChestDS", "A", onClick = ::back)

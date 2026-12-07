@@ -85,6 +85,45 @@ private val embermireLight = lightColorScheme(
     surfaceContainerHighest = surfaceContainerHighestLight.embermire,
 )
 
+/** ChestDS's colours (io.github.chestds.launcher.Ds) as a Material scheme. */
+private val chestdsDark = darkColorScheme(
+    primary = Color(0xFF35C9BE),
+    onPrimary = Color(0xFF062022),
+    primaryContainer = Color(0xFF1E5B57),
+    onPrimaryContainer = Color(0xFFE8F1F0),
+    secondary = Color(0xFF9DB3B1),
+    onSecondary = Color(0xFF0A0F11),
+    secondaryContainer = Color(0xFF26343A),
+    onSecondaryContainer = Color(0xFFE8F1F0),
+    tertiary = Color(0xFFF2B34A),
+    onTertiary = Color(0xFF2A1A0C),
+    tertiaryContainer = Color(0xFF4A3A1A),
+    onTertiaryContainer = Color(0xFFFFE39A),
+    error = Color(0xFFFF8A80),
+    onError = Color(0xFF3A0A08),
+    errorContainer = Color(0xFF5A1C18),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF0A0F11),
+    onBackground = Color(0xFFE8F1F0),
+    surface = Color(0xFF111A1D),
+    onSurface = Color(0xFFE8F1F0),
+    surfaceVariant = Color(0xFF1D2A2F),
+    onSurfaceVariant = Color(0xFFC5D6D4),
+    outline = Color(0xFF33464D),
+    outlineVariant = Color(0xFF26343A),
+    scrim = Color(0xFF000000),
+    inverseSurface = Color(0xFFE8F1F0),
+    inverseOnSurface = Color(0xFF111A1D),
+    inversePrimary = Color(0xFF1E8E87),
+    surfaceDim = Color(0xFF0A0F11),
+    surfaceBright = Color(0xFF26343A),
+    surfaceContainerLowest = Color(0xFF0A0F11),
+    surfaceContainerLow = Color(0xFF111A1D),
+    surfaceContainer = Color(0xFF162024),
+    surfaceContainerHigh = Color(0xFF1D2A2F),
+    surfaceContainerHighest = Color(0xFF26343A),
+)
+
 private val embermireDark = darkColorScheme(
     primary = primaryDark.embermire,
     onPrimary = onPrimaryDark.embermire,
@@ -610,50 +649,10 @@ fun ZalithLauncherTheme(
     festivals: List<Festival> = emptyList(),
     content: @Composable () -> Unit
 ) {
-    val colorTheme = LauncherSettings.launcherColorTheme.state
-    val customColorInt = LauncherSettings.launcherCustomColor.state
-    val customColor = Color(customColorInt)
-    val customPaletteStyle = LauncherSettings.launcherCustomPaletteStyle.state
-
     val context = LocalContext.current
 
-    val targetColorScheme = remember(darkTheme, dynamicColor, colorTheme, customColor, customPaletteStyle) {
-        when {
-            dynamicColor && colorTheme == ColorThemeType.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            }
-
-            darkTheme -> when (colorTheme) {
-                ColorThemeType.EMBERMIRE -> embermireDark
-                ColorThemeType.VELVET_ROSE -> velvetRoseDark
-                ColorThemeType.MISTWAVE -> mistwaveDark
-                ColorThemeType.GLACIER -> glacierDark
-                ColorThemeType.VERDANTFIELD -> verdantFieldDark
-                ColorThemeType.URBAN_ASH -> urbanAshDark
-                ColorThemeType.VERDANT_DAWN -> verdantDawnDark
-                ColorThemeType.CUSTOM -> customDark(
-                    color = customColor,
-                    style = customPaletteStyle
-                )
-                else -> embermireDark
-            }
-
-            else -> when (colorTheme) {
-                ColorThemeType.EMBERMIRE -> embermireLight
-                ColorThemeType.VELVET_ROSE -> velvetRoseLight
-                ColorThemeType.MISTWAVE -> mistwaveLight
-                ColorThemeType.GLACIER -> glacierLight
-                ColorThemeType.VERDANTFIELD -> verdantFieldLight
-                ColorThemeType.URBAN_ASH -> urbanAshLight
-                ColorThemeType.VERDANT_DAWN -> verdantDawnLight
-                ColorThemeType.CUSTOM -> customLight(
-                    color = customColor,
-                    style = customPaletteStyle
-                )
-                else -> embermireLight
-            }
-        }
-    }
+    // ChestDS: every engine screen (the in-game menu included) uses ChestDS's own dark colours
+    val targetColorScheme = chestdsDark
 
     var currentDarkTheme by remember { mutableStateOf(darkTheme) }
     var currentDisplayScheme by remember { mutableStateOf(targetColorScheme) }

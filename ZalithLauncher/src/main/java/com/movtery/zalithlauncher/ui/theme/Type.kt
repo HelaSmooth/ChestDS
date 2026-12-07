@@ -19,5 +19,25 @@
 package com.movtery.zalithlauncher.ui.theme
 
 import androidx.compose.material3.Typography
+import io.github.chestds.launcher.Ds
 
-val AppTypography = Typography()
+/** ChestDS's fonts: Space Grotesk for titles, Inter for everything else. */
+val AppTypography = Typography().run {
+    copy(
+        displayLarge = displayLarge.copy(fontFamily = Ds.Display),
+        displayMedium = displayMedium.copy(fontFamily = Ds.Display),
+        displaySmall = displaySmall.copy(fontFamily = Ds.Display),
+        headlineLarge = headlineLarge.copy(fontFamily = Ds.Display),
+        headlineMedium = headlineMedium.copy(fontFamily = Ds.Display),
+        headlineSmall = headlineSmall.copy(fontFamily = Ds.Display),
+        titleLarge = titleLarge.copy(fontFamily = Ds.Display),
+        titleMedium = titleMedium.copy(fontFamily = Ds.Body),
+        titleSmall = titleSmall.copy(fontFamily = Ds.Body),
+        bodyLarge = bodyLarge.copy(fontFamily = Ds.Body),
+        bodyMedium = bodyMedium.copy(fontFamily = Ds.Body),
+        bodySmall = bodySmall.copy(fontFamily = Ds.Body),
+        labelLarge = labelLarge.copy(fontFamily = Ds.Body),
+        labelMedium = labelMedium.copy(fontFamily = Ds.Body),
+        labelSmall = labelSmall.copy(fontFamily = Ds.Body),
+    )
+}

@@ -227,7 +227,7 @@ object PackRepository {
         .map(::readPack)
         .sortedByDescending { pack -> pack.worlds().firstOrNull()?.lastPlayed ?: pack.dir.lastModified() }
 
-    private fun readPack(dir: File): Pack {
+    fun readPack(dir: File): Pack {
         var minecraft = ""
         var loader = "Vanilla"
         runCatching {

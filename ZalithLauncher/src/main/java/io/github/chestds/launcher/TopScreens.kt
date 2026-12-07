@@ -118,6 +118,10 @@ private fun HomeTop() {
     val renderer by produceState("", pack.dir) { value = withContext(Dispatchers.IO) { pack.renderer() } }
     val controlify = on.any { it.id == "controlify" }
     val controller = controllerName()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val memory by produceState<PackFixes.Memory?>(null, pack.dir) {
+        value = withContext(Dispatchers.IO) { PackFixes.memory(context.applicationContext, pack.dir) }
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(
@@ -145,6 +149,13 @@ private fun HomeTop() {
                 }
                 Spacer(Modifier.weight(1f))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    memory?.takeIf { it.needed > PackFixes.WARN_ABOVE_MB }?.let { m ->
+                        T(
+                            "⚠ This pack needs ${gb(m.needed)} of memory. The Thor can give it ${gb(m.given)}, " +
+                                "so it may load slowly or crash.",
+                            size = 13.sp, color = Ds.Amber, weight = 600, maxLines = 2,
+                        )
+                    }
                     T(
                         if (lastWorld != null) "Last world: ${lastWorld.name} · played ${ago(lastWorld.lastPlayed)}" else "Last world: none yet",
                         size = 13.sp, color = Ds.Muted,
@@ -338,4 +349,10 @@ fun Message(title: String, body: String, action: Pair<String, () -> Unit>? = nul
             if (action != null) PrimaryButton(action.first, "A", onClick = action.second)
         }
     }
+}
+
+/** e.g. 5000 → "5 GB", 4096 → "4 GB", 3584 → "3.5 GB" (to the nearest half GB). */
+private fun gb(mb: Int): String {
+    val halves = Math.round(mb / 512.0)
+    return if (halves % 2 == 0L) "${halves / 2} GB" else "${halves / 2}.5 GB"
 }

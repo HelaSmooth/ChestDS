@@ -34,6 +34,37 @@ Needs JDK 17+, the Android SDK and NDK, and Rust with `cargo-ndk` and the Androi
 ./gradlew :ZalithLauncher:assembleDebug
 ```
 
+## Troubleshooting
+
+### Controller buttons are slow (about half a second), but the sticks are fine
+
+**Cause:** an app on the device is running an accessibility service that intercepts button
+presses. Android sends every button press to that service first and waits for it to answer,
+up to a 500 ms limit, before the game gets it. Stick movement isn't intercepted, so it stays
+instant. ChestDS and Controlify are not the cause.
+
+It was found on an AYN Thor with **Back Button Hero** (`dev.steinhorst.backbuttonhero`)
+installed. Any button-remapping, macro, gesture or "game assistant" app with permission to
+filter key events can do the same.
+
+**Fix:** uninstall the app, turn off its accessibility service (Settings → Accessibility), or
+exclude ChestDS (`io.github.chestds.launcher`) in its settings if it has a per-app list.
+
+**To check:**
+
+```
+adb shell settings get secure enabled_accessibility_services
+adb shell dumpsys accessibility | grep "Service\[label"
+```
+
+A service whose `capabilities` value includes 8 (`CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS`)
+can delay key presses. For example, Back Button Hero showed `capabilities=169` (1 + 8 + 32 + 128).
+
+To measure the delay itself: in the game, every controller button press goes through
+`GameHandler.shouldIgnoreKeyEvent`. Logging `SystemClock.uptimeMillis() - event.eventTime` there
+shows how late Android delivered each press. With the problem it was 503–505 ms for every press;
+without it, 1–5 ms.
+
 ## Licence
 
 GPL-3.0, like Zalith Launcher. See [LICENSE](LICENSE). Fonts (Inter, Space Grotesk) are under the SIL Open Font License; see `licenses/`.

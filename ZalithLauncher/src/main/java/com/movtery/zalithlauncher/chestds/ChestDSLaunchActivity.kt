@@ -113,10 +113,15 @@ class ChestDSLaunchActivity : BaseAppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (flow == null) start(intent)
+        if (flow == null && !starting) start(intent)
     }
 
+    /** True from Play until the game starts or fails: a second Play meanwhile is ignored. */
+    private var starting = false
+
     private fun start(intent: Intent) {
+        if (starting) return
+        starting = true
         val pack = intent.getStringExtra(EXTRA_PACK) ?: return fail("No pack was given")
         val world = intent.getStringExtra(EXTRA_WORLD)
         val gameDir = intent.getStringExtra(EXTRA_GAME_DIR)
@@ -143,6 +148,19 @@ class ChestDSLaunchActivity : BaseAppCompatActivity() {
                         failedFiles.take(3).joinToString(", ") + if (failedFiles.size > 3) "…" else ""
                 )
             }
+            runCatching { io.github.chestds.launcher.ControlifyAuto.lastPackFile.writeText(packDir.path) }
+            // every modded pack plays with Controlify (packs installed before ChestDS added it get it here)
+            withContext(Dispatchers.IO) {
+                val p = runCatching { io.github.chestds.launcher.PackRepository.readPack(packDir) }.getOrNull()
+                if (p != null && io.github.chestds.launcher.ControlifyAuto.needed(p)) {
+                    runOnUiThread { preStep = "Adding Controlify for the controller"; preProgress = -1f }
+                    io.github.chestds.launcher.ControlifyAuto.ensure(p)
+                    // Minecraft 26.3 also needs ChestDS's controller bridge next to Controlify
+                    io.github.chestds.launcher.PackRepository.ensureBridge(applicationContext, p, p.mods())
+                    runOnUiThread { preStep = null }
+                }
+            }
+            withContext(Dispatchers.IO) { io.github.chestds.launcher.PackFixes.beforeLaunch(applicationContext, packDir) }
             val version = withContext(Dispatchers.IO) { VersionsManager.loadVersion(gameDir, pack) }
                 ?.takeIf { it.isValid() }
                 ?: return@launch fail("$pack isn't installed in $gameDir")
@@ -218,6 +236,7 @@ class ChestDSLaunchActivity : BaseAppCompatActivity() {
 
     private fun fail(text: String) {
         runOnUiThread {
+            starting = false
             message = text
             failed = true
         }

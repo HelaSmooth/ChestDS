@@ -361,25 +361,8 @@ object AppState {
     }
 
     /** Downloads a mod and every required mod the pack doesn't have yet. Returns how many were added. */
-    private fun installChain(p: Pack, rootId: String, root: Modrinth.Project?): Int {
-        val installedIds = p.mods().flatMap { listOf(it.id) + it.provides }.toMutableSet()
-        val queue = ArrayDeque(listOf(rootId))
-        val seen = HashSet<String>()
-        var count = 0
-        while (queue.isNotEmpty()) {
-            val id = queue.removeFirst()
-            if (!seen.add(id)) continue
-            val v = Modrinth.versions(id, p.minecraft, p.loaderId).firstOrNull()
-                ?: if (id == rootId) error("no version for Minecraft ${p.minecraft}") else continue
-            val details = if (id == rootId && root != null) root else Modrinth.projectDetails(id)
-            if (id != rootId && (details.slug in installedIds || details.slug.replace('-', '_') in installedIds)) continue
-            Modrinth.download(v.fileUrl, File(p.modsDir, v.fileName))
-            installedIds += details.slug
-            count++
-            queue.addAll(v.requiredProjects)
-        }
-        return count
-    }
+    private fun installChain(p: Pack, rootId: String, @Suppress("UNUSED_PARAMETER") root: Modrinth.Project?): Int =
+        ModInstall.installChain(p, rootId).size
 
     /** Modrinth slugs usually match the mod id (fabric-api, sodium), sometimes with _ for -. */
     fun isInstalled(project: Modrinth.Project): Boolean {
@@ -438,6 +421,7 @@ object AppState {
                     Engine.work.value = null
                     if (failed.isNotEmpty()) say("${failed.size} CurseForge file${if (failed.size == 1) "" else "s"} didn't download; Play will try again")
                 }
+                addControlify(packDir, "Installing $title")
                 showNewPack(name)
                 say("$title is ready")
             }
@@ -445,6 +429,15 @@ object AppState {
                 say(if (e is java.util.concurrent.CancellationException) "Install cancelled" else "Couldn't install $title: ${e.message ?: e.javaClass.simpleName}")
             }
         deleteAfter?.delete()
+    }
+
+    /** Controlify for a new pack (see [ControlifyAuto]), shown as a step of [title]'s install. */
+    private fun addControlify(packDir: File, title: String) {
+        val pack = runCatching { PackRepository.readPack(packDir) }.getOrNull() ?: return
+        if (!ControlifyAuto.needed(pack)) return
+        Engine.work.value = Engine.Work(title, "Adding Controlify for the controller", -1f)
+        ControlifyAuto.ensure(pack)
+        Engine.work.value = null
     }
 
     /** After installing or creating a pack: select it on both screens. */
@@ -487,7 +480,7 @@ object AppState {
         if (Engine.work.value != null) return say("Wait for the current install to finish")
         val name = if (loader == Engine.Loader.NONE) "Minecraft $mc" else "${loader.label} $mc"
         io.launch {
-            runCatching { Engine.createPack(app, mc, loader, name) }
+            runCatching { Engine.createPack(app, mc, loader, name).also { addControlify(File(GAME_DIR, "versions/$it"), "Creating $it") } }
                 .onSuccess { created ->
                     showNewPack(created)
                     // straight into the new pack, ready to add mods, resource packs and shaders
