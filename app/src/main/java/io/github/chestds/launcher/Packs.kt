@@ -190,6 +190,13 @@ object PackRepository {
         runCatching {
             val json = JSONObject(File(dir, "${dir.name}.json").readText())
             minecraft = json.optString("inheritsFrom").ifBlank { json.optString("id") }
+            // Zalith writes merged version files; the real versions are listed under launchFor
+            json.optJSONObject("launchFor")?.optJSONArray("infos")?.let { infos ->
+                for (i in 0 until infos.length()) {
+                    val info = infos.optJSONObject(i) ?: continue
+                    if (info.optString("name") == "Minecraft") minecraft = info.optString("version").ifBlank { minecraft }
+                }
+            }
             val libs = json.optJSONArray("libraries")
             if (libs != null) for (i in 0 until libs.length()) {
                 val name = libs.optJSONObject(i)?.optString("name").orEmpty()

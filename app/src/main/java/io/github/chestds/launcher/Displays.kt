@@ -34,3 +34,10 @@ object Displays {
         return runCatching { context.startActivity(intent, options.toBundle()) }.isSuccess
     }
 }
+
+/** Full screen: hide Android's status and navigation bars (swipe to show them briefly). */
+fun android.app.Activity.hideSystemBars() {
+    val c = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+    c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    c.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+}

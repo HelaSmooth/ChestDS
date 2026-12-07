@@ -14,6 +14,7 @@ class BottomActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AppState.app = applicationContext
         instance = WeakReference(this)
+        hideSystemBars()
         setContent { BottomRoot() }
     }
 

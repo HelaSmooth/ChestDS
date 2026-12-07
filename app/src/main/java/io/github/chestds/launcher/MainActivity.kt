@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AppState.app = applicationContext
+        hideSystemBars()
         setContent {
             TopRoot(hasAccess = hasAccess, zalithInstalled = zalith, onGrantAccess = ::askForAccess)
         }
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        hideSystemBars()
         hasAccess = Environment.isExternalStorageManager()
         zalith = Displays.zalithInstalled(this)
         if (hasAccess) {
