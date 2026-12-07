@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "chestds_companion",
-  "version": "0.3.7",
+  "version": "0.3.9",
   "name": "ChestDS Companion",
   "description": "Lets ChestDS show your map, inventory, recipes and chat on the second screen. Talks only to ChestDS on this device.",
   "authors": ["ChestDS"],

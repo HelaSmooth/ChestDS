@@ -91,6 +91,21 @@ object CompanionUi {
     val tab = MutableStateFlow(CompanionTab.MAP)
     /** The item whose recipes are open, or null for the item list. */
     val recipeItem = MutableStateFlow<String?>(null)
+    /** Whether that item opened on its Uses (it has uses but no recipes). */
+    val recipeUses = MutableStateFlow(false)
+
+    /**
+     * Opens [id]'s recipes: on Recipes, or on Uses when it has only uses; not at all when it has
+     * neither. [then] runs once it's open.
+     */
+    fun openRecipes(id: String, then: () -> Unit = {}) {
+        GameLink.recipes(id, false) { made ->
+            if (made.isNotEmpty()) { recipeUses.value = false; recipeItem.value = id; then(); return@recipes }
+            GameLink.recipes(id, true) { used ->
+                if (used.isNotEmpty()) { recipeUses.value = true; recipeItem.value = id; then() }
+            }
+        }
+    }
     /** The text box ChestDS's own keyboard is typing into, or null when it's closed. */
     val keys = MutableStateFlow<KeyTarget?>(null)
 
@@ -606,7 +621,7 @@ private fun InventoryTab() {
         Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).padding(start = 4.dp)) { McText(chosen?.name.orEmpty()) }
             McButton("Recipe", Modifier.height(36.dp).width(mcWidth("Recipe") + 32.dp)) {
-                chosen?.let { CompanionUi.recipeItem.value = it.id; CompanionUi.open(CompanionTab.RECIPES) }
+                chosen?.let { c -> CompanionUi.openRecipes(c.id) { CompanionUi.open(CompanionTab.RECIPES) } }
             }
             McButton("Sort", Modifier.height(36.dp).width(mcWidth("Sort") + 32.dp)) { GameLink.sort() }
             McButton("Drop", Modifier.height(36.dp).width(mcWidth("Drop") + 32.dp)) { if (chosen != null) GameLink.drop(sel) }
@@ -689,7 +704,7 @@ private fun ItemCell(id: String, modifier: Modifier) {
         modifier.combinedClickable(
             interactionSource = remember { MutableInteractionSource() }, indication = null,
             onLongClick = { RecipeBook.toggle(id) },
-            onClick = { CompanionUi.recipeItem.value = id },
+            onClick = { CompanionUi.openRecipes(id) },
         ),
         contentAlignment = Alignment.Center,
     ) { ItemIcon(id, 40.dp) }
@@ -721,7 +736,7 @@ private fun stationOf(r: RecipeEntry): String = r.station.ifEmpty {
 private fun RecipeGuide(item: String) {
     val items by GameLink.items.collectAsState()
     val name = remember(items, item) { items.firstOrNull { it.id == item }?.name ?: item.substringAfter(':').replace('_', ' ').replaceFirstChar { it.uppercase() } }
-    var uses by remember(item) { mutableStateOf(false) }
+    var uses by remember(item) { mutableStateOf(CompanionUi.recipeUses.value) }
     var found by remember(item, uses) { mutableStateOf<List<RecipeEntry>?>(null) }
     LaunchedEffect(item, uses) { GameLink.recipes(item, uses) { found = it } }
     val list = found.orEmpty()
@@ -787,7 +802,7 @@ private fun RecipeGuide(item: String) {
                             else -> Row { cur.inputs.forEach { RecipeSlot(it, tick, focus) } }
                         }
                         Arrow()
-                        Box(Modifier.size(72.dp).mcSlot().tap { CompanionUi.recipeItem.value = cur.out }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(72.dp).mcSlot().tap { CompanionUi.openRecipes(cur.out) }, contentAlignment = Alignment.Center) {
                             ItemIcon(cur.out, 40.dp)
                             if (cur.count > 1) McText(cur.count.toString(), Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 6.dp))
                         }
@@ -796,9 +811,13 @@ private fun RecipeGuide(item: String) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     val label = placeError ?: when (cur?.kind) { "shaped" -> "Shaped"; "shapeless" -> "Shapeless"; else -> "" }
                     McText(label, color = Mc.Faint, shadow = false)
-                    McButton("+", Modifier.size(36.dp, 30.dp), loBottom = 2.dp) {
-                        cur?.let { r -> GameLink.place(r.recipe) { err -> placeError = err } }
-                    }
+                    // the font's "+" sits a font pixel high and half a pixel left of its box: centred by eye
+                    Box(
+                        Modifier.size(36.dp, 30.dp).mcButton(loBottom = 2.dp).tap {
+                            cur?.let { r -> GameLink.place(r.recipe) { err -> placeError = err } }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) { McText("+", Modifier.offset(1.dp, 2.dp)) }
                 }
             }
         }
@@ -819,7 +838,7 @@ private fun RecipeSlot(choices: List<String>, tick: Int, focus: String? = null) 
     // the item being looked up stays put where it fits, as in JEI; other choices take turns
     val id = if (choices.isEmpty()) null else if (focus != null && focus in choices) focus else choices[tick % choices.size]
     Box(
-        Modifier.size(52.dp).mcSlot().tap { id?.let { CompanionUi.recipeItem.value = it } },
+        Modifier.size(52.dp).mcSlot().tap { id?.let { CompanionUi.openRecipes(it) } },
         contentAlignment = Alignment.Center,
     ) { if (id != null) ItemIcon(id, 40.dp) }
 }

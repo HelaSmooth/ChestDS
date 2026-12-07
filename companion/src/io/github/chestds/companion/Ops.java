@@ -75,7 +75,7 @@ final class Ops {
             case "figure" -> figure(req.has("turn") ? req.get("turn").getAsFloat() : 0f);
             case "items" -> onGame(Recipes::items);
             case "recipes" -> onGame(() -> Recipes.find(req.get("item").getAsString(), req.has("uses") && req.get("uses").getAsBoolean()));
-            case "place" -> onGame(() -> Recipes.place(req.get("recipe").getAsInt(), req.has("all") && req.get("all").getAsBoolean()));
+            case "place" -> Recipes.place(req.get("recipe").getAsInt(), req.has("all") && req.get("all").getAsBoolean());
             case "skin" -> onGame(() -> skin(req.get("name").getAsString()));
             case "texture" -> onGame(() -> texture(req.get("path").getAsString()));
             case "icons" -> icons(req.getAsJsonArray("items"), req.has("size") ? req.get("size").getAsInt() : 64,
@@ -823,6 +823,8 @@ final class Ops {
             l.boundingBoxHeight /= l.scale;
             l.scale = 1f;
         }
+        // full light (block and sky 15), as in the game's inventory, not the light where they stand
+        rs.lightCoords = 0xF000F0;
         var translation = new org.joml.Vector3f(0f, rs.boundingBoxHeight / 2f + 0.0625f, 0f);
         var state = new net.minecraft.client.renderer.state.gui.pip.GuiEntityRenderState(
             rs, translation, rotation, camera, 0, 0, FIG_W, FIG_H, FIG_SCALE, null);
