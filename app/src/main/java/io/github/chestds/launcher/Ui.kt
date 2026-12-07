@@ -263,7 +263,21 @@ fun PlusIcon(size: Dp, color: Color = Ds.Accent) {
     }
 }
 
+/** Keeps the keyboard from taking over the whole bottom screen, so the field and results stay visible. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private val NoFullscreenKeyboard = androidx.compose.ui.platform.PlatformTextInputInterceptor { request, next ->
+    next.startInputMethod(object : androidx.compose.ui.platform.PlatformTextInputMethodRequest {
+        override fun createInputConnection(outAttributes: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection {
+            val connection = request.createInputConnection(outAttributes)
+            outAttributes.imeOptions = outAttributes.imeOptions or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            return connection
+        }
+    })
+}
+
 /** The mockup's search box: magnifier + borderless text field on a raised pill. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun SearchField(value: String, placeholder: String, width: Dp, onChange: (String) -> Unit, onSubmit: (String) -> Unit = {}) {
     Row(
@@ -278,7 +292,7 @@ fun SearchField(value: String, placeholder: String, width: Dp, onChange: (String
         }
         Box(Modifier.width(width), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) T(placeholder, size = 13.sp, color = Ds.Muted)
-            androidx.compose.foundation.text.BasicTextField(
+            androidx.compose.ui.platform.InterceptPlatformTextInput(NoFullscreenKeyboard) { androidx.compose.foundation.text.BasicTextField(
                 value = value,
                 onValueChange = onChange,
                 singleLine = true,
@@ -287,7 +301,7 @@ fun SearchField(value: String, placeholder: String, width: Dp, onChange: (String
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSubmit(value) }),
                 modifier = Modifier.fillMaxWidth(),
-            )
+            ) }
         }
     }
 }

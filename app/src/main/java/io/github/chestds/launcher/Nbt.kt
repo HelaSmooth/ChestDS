@@ -60,6 +60,17 @@ data class WorldInfo(
 
 object WorldReader {
     private val cache = HashMap<String, Pair<Long, WorldInfo>>()
+    private val played = HashMap<String, Pair<Long, Long>>()
+
+    /** The save's own LastPlayed time; file dates change when worlds are copied or imported. */
+    fun lastPlayed(dir: File): Long {
+        val level = File(dir, "level.dat")
+        val stamp = level.lastModified()
+        synchronized(played) { played[dir.path]?.takeIf { it.first == stamp }?.let { return it.second } }
+        val t = with(Nbt) { readFile(level)?.compound("Data")?.get("LastPlayed") as? Long } ?: stamp
+        synchronized(played) { played[dir.path] = stamp to t }
+        return t
+    }
 
     fun read(world: World): WorldInfo {
         val level = File(world.dir, "level.dat")
@@ -72,7 +83,7 @@ object WorldReader {
 
     private fun parse(world: World, level: File): WorldInfo = with(Nbt) {
         val data = readFile(level)?.compound("Data") ?: return WorldInfo(null, "Unknown mode", null, null)
-        val hardcore = (data["hardcore"] as? Byte)?.toInt() == 1
+        val hardcore = ((data["hardcore"] ?: data.compound("difficulty_settings")?.get("hardcore")) as? Byte)?.toInt() == 1
         val mode = when (data["GameType"] as? Int) {
             0 -> if (hardcore) "Hardcore" else "Survival"
             1 -> "Creative"
@@ -80,7 +91,10 @@ object WorldReader {
             3 -> "Spectator"
             else -> "Survival"
         }
-        val seed = data.compound("WorldGenSettings")?.get("seed") as? Long ?: data["RandomSeed"] as? Long
+        // 26.x moved world generation settings into data/minecraft/world_gen_settings.dat
+        val seed = data.compound("WorldGenSettings")?.get("seed") as? Long
+            ?: data["RandomSeed"] as? Long
+            ?: readFile(File(world.dir, "data/minecraft/world_gen_settings.dat"))?.compound("data")?.get("seed") as? Long
         val player = data.compound("Player") ?: newestPlayerFile(world)?.let { readFile(it) }
         val pos = (player?.get("Pos") as? List<*>)?.mapNotNull { (it as? Double)?.toInt() }
         WorldInfo(

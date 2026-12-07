@@ -74,9 +74,14 @@ object AppState {
     private val backedUpThisSession = HashSet<String>()
     /** Pack folders that existed when a pack was sent to Zalith's importer. */
     private var importBaseline: Set<String>? = null
+    /** Icon of the pack last sent to Zalith from Get packs, saved as its art once it shows up. */
+    private var importIcon: String? = null
 
     /** One-shot requests for the top activity (it owns launching other apps). */
     val commands = MutableSharedFlow<Command>(extraBufferCapacity = 4)
+
+    private var restored = false
+    private fun prefs() = app.getSharedPreferences("chestds", android.content.Context.MODE_PRIVATE)
 
     fun pack(): Pack? = packs.value.getOrNull(packIndex.value)
 
@@ -89,13 +94,23 @@ object AppState {
     fun refresh() = io.launch {
         val found = PackRepository.scan()
         packs.value = found
+        if (!restored) {
+            restored = true
+            val last = prefs().getString("pack", null)
+            found.indexOfFirst { it.dir.name == last }.takeIf { it >= 0 }?.let { packIndex.value = it; gridIndex.value = it }
+        }
         if (packIndex.value >= found.size) packIndex.value = 0
         importBaseline?.let { before ->
             val added = found.indexOfFirst { it.dir.name !in before }
             if (added >= 0) {
                 importBaseline = null
+                importIcon?.let { url ->
+                    importIcon = null
+                    runCatching { Modrinth.download(url, File(found[added].dir, PACK_ICON)) }
+                }
                 packIndex.value = added
                 gridIndex.value = added
+                prefs().edit().putString("pack", found[added].dir.name).apply()
                 homeTab.value = HomeTab.PACKS
                 say("${found[added].name} is ready")
             } else {
@@ -123,7 +138,16 @@ object AppState {
         val list = pack()?.mods().orEmpty()
         mods.value = list
         modNotes.value = ModNotes.notes(list)
-        if (keepOn != null) list.indexOfFirst { it.id == keepOn.id }.takeIf { it >= 0 }?.let { modIndex.value = it }
+        // the selection indexes the visible (searched) list, not the whole one
+        val shown = visibleMods()
+        if (keepOn != null) shown.indexOfFirst { it.file.name.removeSuffix(".disabled") == keepOn.file.name.removeSuffix(".disabled") }.takeIf { it >= 0 }?.let { modIndex.value = it }
+        modIndex.value = modIndex.value.coerceIn(0, maxOf(0, shown.size - 1))
+    }
+
+    /** The mod as it is on disk now (turning it on/off renames its file). */
+    fun current(mod: ModFile): ModFile {
+        val base = mod.file.name.removeSuffix(".disabled")
+        return mods.value.firstOrNull { it.file.name.removeSuffix(".disabled") == base } ?: mod
     }
 
     fun visibleMods(): List<ModFile> {
@@ -136,6 +160,7 @@ object AppState {
         val idx = i.coerceIn(0, packs.value.size - 1)
         packIndex.value = idx
         gridIndex.value = idx
+        prefs().edit().putString("pack", packs.value[idx].dir.name).apply()
         worldIndex.value = 0
         modIndex.value = 0
         modQuery.value = ""
@@ -201,8 +226,9 @@ object AppState {
             runCatching {
                 val byHash = mods.value.associateBy { Modrinth.sha1(it.file) }
                 val latest = Modrinth.latest(byHash.keys.toList(), p.minecraft, loader)
-                latest.mapNotNull { (hash, v) -> byHash[hash]?.let { it.file to v } }
-                    .filter { (file, v) -> v.fileName.isNotBlank() && v.fileName != file.name.removeSuffix(".disabled") }
+                // Modrinth answers with the newest version, which is the installed one when it's up to date
+                latest.filter { (hash, v) -> v.fileName.isNotBlank() && hash !in v.fileHashes }
+                    .mapNotNull { (hash, v) -> byHash[hash]?.let { it.file to v } }
                     .toMap()
             }.onSuccess {
                 updates.value = it
@@ -229,11 +255,16 @@ object AppState {
         }
     }
 
-    fun searchMods(query: String) {
+    private var searchJob: Job? = null
+
+    /** Searches run while typing, a moment after the last key. */
+    fun searchMods(query: String, wait: Long = 0) {
         val p = pack() ?: return
         addQuery.value = query
-        busy.value = true
-        io.launch {
+        searchJob?.cancel()
+        searchJob = io.launch {
+            delay(wait)
+            busy.value = true
             runCatching { Modrinth.search(query, "mod", p.minecraft, p.loaderId) }
                 .onSuccess { modResults.value = it; sheetIndex.value = 0 }
                 .onFailure { say("Modrinth search failed: ${it.message}") }
@@ -244,6 +275,7 @@ object AppState {
     /** Installs a mod and any required mods that aren't in the pack yet. */
     fun installMod(project: Modrinth.Project) {
         val p = pack() ?: return
+        if (isInstalled(project)) return say("${project.title} is already in this pack")
         say("Installing ${project.title}…")
         io.launch {
             runCatching {
@@ -271,12 +303,21 @@ object AppState {
         }
     }
 
+    /** Modrinth slugs usually match the mod id (fabric-api, sodium), sometimes with _ for -. */
+    fun isInstalled(project: Modrinth.Project): Boolean {
+        val ids = mods.value.flatMap { listOf(it.id) + it.provides }.toSet()
+        return project.slug in ids || project.slug.replace('-', '_') in ids ||
+            mods.value.any { it.name.equals(project.title, ignoreCase = true) }
+    }
+
     // ---- packs ----
 
-    fun searchPacks(query: String) {
+    fun searchPacks(query: String, wait: Long = 0) {
         packQuery.value = query
-        busy.value = true
-        io.launch {
+        searchJob?.cancel()
+        searchJob = io.launch {
+            delay(wait)
+            busy.value = true
             runCatching { Modrinth.search(query, "modpack") }
                 .onSuccess { packResults.value = it; packResultIndex.value = 0 }
                 .onFailure { say("Modrinth search failed: ${it.message}") }
@@ -285,7 +326,7 @@ object AppState {
     }
 
     /** Remember which packs exist, so the next refresh can tell whether Zalith's import landed here. */
-    fun markImport() { importBaseline = packs.value.map { it.dir.name }.toSet() }
+    fun markImport() { importBaseline = packs.value.map { it.dir.name }.toSet(); importIcon = null }
 
     /** Downloads a modpack's .mrpack and hands it to Zalith's importer. */
     fun installPack(project: Modrinth.Project) {
@@ -296,7 +337,7 @@ object AppState {
                 val file = File(DOWNLOAD_DIR, v.fileName.ifBlank { "${project.slug}.mrpack" })
                 Modrinth.download(v.fileUrl, file)
                 file
-            }.onSuccess { markImport(); commands.tryEmit(Command.ImportMrpack(it)); say("Opening ${project.title} in Zalith to install") }
+            }.onSuccess { markImport(); importIcon = project.iconUrl; commands.tryEmit(Command.ImportMrpack(it)); say("Opening ${project.title} in Zalith to install") }
                 .onFailure { say("Download failed: ${it.message}") }
         }
     }
@@ -399,7 +440,22 @@ object AppState {
         }
     }
 
-    fun copyTargets(): List<Pack> = packs.value.filter { it.dir != pack()?.dir }
+    /** Packs that can open this pack's worlds: Minecraft never loads a world saved by a newer version. */
+    fun copyTargets(): List<Pack> {
+        val from = pack() ?: return emptyList()
+        return packs.value.filter { it.dir != from.dir && compareVersions(it.minecraft, from.minecraft) >= 0 }
+    }
+
+    /** "1.20.1" < "1.21" < "26.3"; non-numeric parts count as 0. */
+    fun compareVersions(a: String, b: String): Int {
+        val x = a.split('.', '-').map { it.toIntOrNull() ?: 0 }
+        val y = b.split('.', '-').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val c = (x.getOrElse(i) { 0 }).compareTo(y.getOrElse(i) { 0 })
+            if (c != 0) return c
+        }
+        return 0
+    }
 
     private fun onSheetKey(s: Sheet, code: Int): Boolean {
         val count = when (s) {
@@ -416,7 +472,10 @@ object AppState {
                 Sheet.NewPack -> chooseNewPack(sheetIndex.value)
                 is Sheet.CopyWorld -> copyTargets().getOrNull(sheetIndex.value)?.let { copyWorld(s.world, it) }
                 Sheet.AddMods -> modResults.value.getOrNull(sheetIndex.value)?.let(::installMod)
-                is Sheet.ModDetails -> if (updates.value.containsKey(s.mod.file)) updateMod(s.mod)
+                is Sheet.ModDetails -> {
+                    val m = current(s.mod)
+                    if (updates.value.containsKey(m.file)) updateMod(m) else { toggleMod(m); closeSheet() }
+                }
                 Sheet.None -> Unit
             }
             else -> return true

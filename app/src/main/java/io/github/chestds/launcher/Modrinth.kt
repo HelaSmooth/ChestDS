@@ -30,6 +30,8 @@ object Modrinth {
         val fileUrl: String,
         val fileName: String,
         val requiredProjects: List<String>,
+        /** sha1 of every file in this version, to tell whether a jar already is this version. */
+        val fileHashes: Set<String> = emptySet(),
     )
 
     private fun open(path: String, body: JSONObject? = null): String {
@@ -78,6 +80,9 @@ object Modrinth {
             fileUrl = file?.optString("url").orEmpty(),
             fileName = file?.optString("filename").orEmpty(),
             requiredProjects = required,
+            fileHashes = (0 until files.length()).mapNotNull { i ->
+                files.optJSONObject(i)?.optJSONObject("hashes")?.optString("sha1")?.ifBlank { null }
+            }.toSet(),
         )
     }
 

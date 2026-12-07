@@ -176,6 +176,7 @@ private fun GetPacks() {
     val query by AppState.packQuery.collectAsState()
     val busy by AppState.busy.collectAsState()
     val grid = rememberLazyGridState()
+    LaunchedEffect(Unit) { if (AppState.packResults.value.isEmpty()) AppState.searchPacks(AppState.packQuery.value) }
     LaunchedEffect(cursor) { if (results.isNotEmpty()) grid.animateScrollToItem(cursor) }
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -184,7 +185,7 @@ private fun GetPacks() {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             T("Modrinth modpacks", size = 18.sp, display = true, weight = 700, modifier = Modifier.weight(1f))
-            SearchField(query, "Search packs", 160.dp, onChange = { AppState.packQuery.value = it }, onSubmit = { AppState.searchPacks(it) })
+            SearchField(query, "Search packs", 160.dp, onChange = { AppState.searchPacks(it, wait = 500) }, onSubmit = { AppState.searchPacks(it) })
         }
         if (busy && results.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { T("Loading…", color = Ds.Muted) }
@@ -268,7 +269,7 @@ private fun ModsBottom() {
                 T("Mods", size = 18.sp, display = true, weight = 700)
                 T("$on on · ${all.size - on} off", size = 13.sp, color = Ds.Muted)
             }
-            SearchField(query, "Search mods", 120.dp, onChange = { AppState.modQuery.value = it; AppState.modIndex.value = 0 })
+            SearchField(query, "Search mods", 120.dp, onChange = { AppState.modQuery.value = it; AppState.modIndex.value = 0; AppState.packFocus.value = PackFocus.MODS })
             Box(
                 Modifier.height(36.dp).clip(RoundedCornerShape(8.dp)).background(Ds.Accent)
                     .clickable { AppState.openSheet(Sheet.AddMods); if (AppState.modResults.value.isEmpty()) AppState.searchMods("") }
@@ -337,7 +338,7 @@ private fun SheetPanel(sheet: Sheet) {
                 is Sheet.CopyWorld -> {
                     T("Copy ${sheet.world.name} to…", size = 20.sp, display = true, weight = 700)
                     val targets = AppState.copyTargets()
-                    if (targets.isEmpty()) T("There's no other pack to copy to.", color = Ds.Muted)
+                    if (targets.isEmpty()) T("No other pack runs Minecraft ${AppState.pack()?.minecraft} or newer.", color = Ds.Muted)
                     targets.forEachIndexed { i, p -> Option(p.name, i == index) { AppState.copyWorld(sheet.world, p) } }
                 }
                 is Sheet.ModDetails -> ModDetails(sheet.mod)
@@ -361,8 +362,10 @@ private fun Option(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ModDetails(mod: ModFile) {
+private fun ModDetails(opened: ModFile) {
     val updates by AppState.updates.collectAsState()
+    val all by AppState.mods.collectAsState()
+    val mod = remember(all, opened) { AppState.current(opened) }
     val update = updates[mod.file]
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         T(mod.name, size = 20.sp, display = true, weight = 700, modifier = Modifier.weight(1f, fill = false))
@@ -372,17 +375,20 @@ private fun ModDetails(mod: ModFile) {
     if (mod.authors.isNotEmpty()) T("By " + mod.authors.joinToString(", "), size = 12.sp, color = Ds.Muted)
     val needs = mod.depends.filter { it !in setOf("minecraft", "java", "fabricloader") }
     if (needs.isNotEmpty()) T("Needs: " + needs.joinToString(", "), size = 12.sp, color = Ds.Muted, maxLines = 2)
-    if (mod.breaks.isNotEmpty()) T("Clashes with: " + mod.breaks.joinToString(", "), size = 12.sp, color = Ds.Muted, maxLines = 2)
+    if (mod.breaks.isNotEmpty()) T("Doesn't work with: " + mod.breaks.entries.joinToString(", ") { (id, r) -> if (r == listOf("*")) id else "$id ${r.joinToString(" or ")}" }, size = 12.sp, color = Ds.Muted, maxLines = 2)
     T(mod.file.name, size = 11.sp, color = Ds.Muted)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        MockButton(if (mod.enabled) "A  Turn off" else "A  Turn on", primary = update == null) { AppState.toggleMod(mod); AppState.closeSheet() }
-        if (update != null) MockButton("Update to ${update.number}", primary = true) { AppState.updateMod(mod) }
+        val key = if (update == null) "A  " else ""
+        MockButton(key + if (mod.enabled) "Turn off" else "Turn on", primary = update == null) { AppState.toggleMod(mod); AppState.closeSheet() }
+        if (update != null) MockButton("A  Update to ${update.number}", primary = true) { AppState.updateMod(mod) }
     }
 }
 
 @Composable
 private fun AddMods(index: Int) {
     val results by AppState.modResults.collectAsState()
+    val packMods by AppState.mods.collectAsState()
+    val installed = remember(packMods, results) { results.filter(AppState::isInstalled).map { it.id }.toSet() }
     val query by AppState.addQuery.collectAsState()
     val busy by AppState.busy.collectAsState()
     val pack = AppState.pack()
@@ -391,7 +397,7 @@ private fun AddMods(index: Int) {
             T("Add from Modrinth", size = 20.sp, display = true, weight = 700)
             T("For Minecraft ${pack?.minecraft} · ${pack?.loader}", size = 12.sp, color = Ds.Muted)
         }
-        SearchField(query, "Search mods", 140.dp, onChange = { AppState.addQuery.value = it }, onSubmit = { AppState.searchMods(it) })
+        SearchField(query, "Search mods", 140.dp, onChange = { AppState.searchMods(it, wait = 500) }, onSubmit = { AppState.searchMods(it) })
     }
     val list = rememberLazyListState()
     LaunchedEffect(index) { if (results.isNotEmpty()) list.animateScrollToItem(maxOf(0, index - 2)) }
@@ -415,7 +421,8 @@ private fun AddMods(index: Int) {
                         T(p.title, size = 14.sp, weight = 600)
                         T(p.description, size = 11.sp, color = Ds.Muted)
                     }
-                    T(compact(p.downloads), size = 11.sp, color = Ds.Muted)
+                    if (p.id in installed) T("Installed", size = 11.sp, color = Ds.Accent)
+                    else T(compact(p.downloads), size = 11.sp, color = Ds.Muted)
                 }
             }
         }

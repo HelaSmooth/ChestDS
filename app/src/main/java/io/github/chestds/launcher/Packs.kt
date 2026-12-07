@@ -19,6 +19,8 @@ val DOWNLOAD_DIR: File get() = File(CHESTDS_DIR, "downloads")
 
 /** Mod ids that are part of the loader or the game, never shown as "needs ...". */
 private val PLATFORM_IDS = setOf("minecraft", "java", "fabricloader", "fabric", "fabric-api", "quilt_loader", "quilted_fabric_api")
+/** Modrinth icon saved for packs installed from Get packs. */
+const val PACK_ICON = ".chestds/icon.png"
 const val BRIDGE_ID = "controlify_android_bridge"
 private const val BRIDGE_ASSET = "builtin/controlify-android-bridge-0.3.0.jar"
 
@@ -31,7 +33,8 @@ data class ModFile(
     val description: String,
     val authors: List<String>,
     val depends: List<String>,
-    val breaks: List<String>,
+    /** Mod id -> version rules this mod refuses to run with (fabric.mod.json "breaks"). */
+    val breaks: Map<String, List<String>>,
     val provides: List<String>,
 )
 
@@ -61,7 +64,7 @@ data class Pack(
             World(
                 dir = dir,
                 name = dir.name,
-                lastPlayed = maxOf(File(dir, "level.dat").lastModified(), File(dir, "session.lock").lastModified()),
+                lastPlayed = WorldReader.lastPlayed(dir),
                 icon = File(dir, "icon.png").takeIf { it.isFile },
             )
         }
@@ -72,6 +75,7 @@ data class Pack(
         .filter { it.isFile && it.name.endsWith(".png") }
         .maxByOrNull { it.lastModified() }
         ?: File(dir, "ZalithLauncher/VersionIcon.png").takeIf { it.isFile }
+        ?: File(dir, PACK_ICON).takeIf { it.isFile }
 
     /** The renderer chosen for this version in Zalith, or Zalith's global default. */
     fun renderer(): String {
@@ -101,10 +105,42 @@ object ModMeta {
 
     private fun keys(o: JSONObject?): List<String> = o?.keys()?.asSequence()?.toList().orEmpty()
 
+    /** {"iris": "<1.8.0"} or {"iris": ["<1.8", ">2"]} -> id to rules. */
+    private fun rules(o: JSONObject?): Map<String, List<String>> = keys(o).associateWith { k ->
+        when (val v = o!!.opt(k)) {
+            is org.json.JSONArray -> (0 until v.length()).map { v.optString(it) }
+            else -> listOf(v?.toString() ?: "*")
+        }
+    }
+
+    /**
+     * Ids of the mods a jar bundles inside itself (fabric.mod.json "jars", usually META-INF/jars).
+     * Fabric loads those too, so they count as installed.
+     */
+    private fun nested(json: JSONObject, depth: Int = 0, entry: (String) -> ByteArray?): List<String> {
+        if (depth > 2) return emptyList()
+        val jars = json.optJSONArray("jars") ?: return emptyList()
+        return (0 until jars.length()).flatMap { i ->
+            val bytes = jars.optJSONObject(i)?.optString("file")?.let(entry) ?: return@flatMap emptyList()
+            runCatching {
+                val files = HashMap<String, ByteArray>()
+                java.util.zip.ZipInputStream(bytes.inputStream()).use { z ->
+                    while (true) {
+                        val e = z.nextEntry ?: break
+                        if (e.name == "fabric.mod.json" || e.name.endsWith(".jar")) files[e.name] = z.readBytes()
+                    }
+                }
+                val inner = JSONObject(String(files["fabric.mod.json"] ?: return@runCatching emptyList<String>()))
+                val provides = inner.optJSONArray("provides")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                listOf(inner.optString("id")).filter { it.isNotBlank() } + provides + nested(inner, depth + 1) { files[it] }
+            }.getOrDefault(emptyList())
+        }
+    }
+
     private fun parse(file: File): ModFile {
         val enabled = file.name.endsWith(".jar")
         val baseName = file.name.removeSuffix(".disabled").removeSuffix(".jar")
-        val fallback = ModFile(file, enabled, baseName, baseName, "", "", emptyList(), emptyList(), emptyList(), emptyList())
+        val fallback = ModFile(file, enabled, baseName, baseName, "", "", emptyList(), emptyList(), emptyMap(), emptyList())
         return runCatching {
             ZipFile(file).use { zip ->
                 zip.getEntry("fabric.mod.json")?.let { e ->
@@ -112,7 +148,8 @@ object ModMeta {
                     val authors = j.optJSONArray("authors")?.let { a ->
                         (0 until a.length()).map { a.optJSONObject(it)?.optString("name") ?: a.optString(it) }
                     }.orEmpty()
-                    val provides = j.optJSONArray("provides")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                    val provides = j.optJSONArray("provides")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty() +
+                        nested(j) { path -> zip.getEntry(path)?.let { zip.getInputStream(it).readBytes() } }
                     return@use fallback.copy(
                         id = j.optString("id").ifBlank { baseName },
                         name = j.optString("name").ifBlank { j.optString("id").ifBlank { baseName } },
@@ -120,7 +157,7 @@ object ModMeta {
                         description = j.optString("description"),
                         authors = authors.filter { it.isNotBlank() },
                         depends = keys(j.optJSONObject("depends")),
-                        breaks = keys(j.optJSONObject("breaks")) + keys(j.optJSONObject("conflicts")),
+                        breaks = rules(j.optJSONObject("breaks")),
                         provides = provides,
                     )
                 }
@@ -144,14 +181,23 @@ object ModMeta {
 object ModNotes {
     fun notes(mods: List<ModFile>): Map<File, String> {
         val byId = HashMap<String, ModFile>()
-        mods.forEach { m -> byId[m.id] = m; m.provides.forEach { byId.putIfAbsent(it, m) } }
+        // real ids win over bundled copies, and mods that are on win over ones that are off
+        val order = mods.sortedByDescending { it.enabled }
+        order.forEach { m -> byId.putIfAbsent(m.id, m) }
+        order.forEach { m -> m.provides.forEach { byId.putIfAbsent(it, m) } }
         val out = HashMap<File, String>()
+        /** Does [other] (installed) match one of [m]'s "breaks" rules for it? */
+        fun clashes(m: ModFile, other: ModFile): Boolean {
+            if (other === m || !other.enabled) return false
+            val rules = m.breaks[other.id] ?: other.provides.firstNotNullOfOrNull { m.breaks[it] } ?: return false
+            return rules.any { VersionRule.matches(it, other.version) }
+        }
         for (m in mods) {
             val note = when {
                 m.id == BRIDGE_ID -> listOf(m.version, "built in").filter { it.isNotBlank() }.joinToString(" · ")
                 m.enabled -> {
-                    val clash = m.breaks.mapNotNull { byId[it] }.firstOrNull { it.enabled && it !== m }
-                    val needs = m.depends.filter { it !in PLATFORM_IDS && !it.startsWith("fabric-") }.mapNotNull { id -> byId[id] ?: missing(id) }
+                    val clash = mods.firstOrNull { clashes(m, it) } ?: mods.firstOrNull { o -> o.enabled && clashes(o, m.copy(enabled = true)) }
+                    val needs = m.depends.filter { it !in PLATFORM_IDS && !it.startsWith("fabric-") && it !in m.provides }.mapNotNull { id -> byId[id] ?: missing(id) }
                     when {
                         clash != null -> "clashes with ${clash.name}"
                         needs.any { it.file.path.isEmpty() || !it.enabled } -> "needs ${needs.first { it.file.path.isEmpty() || !it.enabled }.name} ✗"
@@ -160,8 +206,7 @@ object ModNotes {
                     }
                 }
                 else -> {
-                    val clash = m.breaks.mapNotNull { byId[it] }.firstOrNull { it.enabled && it !== m }
-                        ?: mods.firstOrNull { o -> o.enabled && o !== m && (m.id in o.breaks) }
+                    val clash = mods.firstOrNull { clashes(m, it) } ?: mods.firstOrNull { o -> o.enabled && clashes(o, m.copy(enabled = true)) }
                     val neededBy = mods.filter { o -> o !== m && (m.id in o.depends || m.provides.any { it in o.depends }) }
                     when {
                         clash != null -> "clashes with ${clash.name}"
@@ -175,7 +220,7 @@ object ModNotes {
         return out
     }
 
-    private fun missing(id: String) = ModFile(File(""), false, id, id, "", "", emptyList(), emptyList(), emptyList(), emptyList())
+    private fun missing(id: String) = ModFile(File(""), false, id, id, "", "", emptyList(), emptyList(), emptyMap(), emptyList())
 }
 
 object PackRepository {
@@ -235,5 +280,37 @@ object PackRepository {
             context.assets.open(BRIDGE_ASSET).use { input -> target.outputStream().use { input.copyTo(it) } }
             true
         }.getOrDefault(false)
+    }
+}
+
+/** Fabric version rules: "*", "1.2.3", ">=1.2", "<1.8.0", "~1.2", "^1.2", "1.2.x". */
+object VersionRule {
+    fun matches(rule: String, version: String): Boolean {
+        val r = rule.trim()
+        if (r == "*" || r.isEmpty()) return true
+        if (version.isBlank()) return false
+        // a space-separated rule (">=1.0 <2.0") must match every part
+        if (' ' in r) return r.split(' ').filter { it.isNotBlank() }.all { matches(it, version) }
+        val op = listOf(">=", "<=", ">", "<", "=", "~", "^").firstOrNull { r.startsWith(it) } ?: ""
+        val target = r.removePrefix(op).removeSuffix(".x").removeSuffix(".*")
+        val c = compare(version, target)
+        return when (op) {
+            ">=" -> c >= 0
+            "<=" -> c <= 0
+            ">" -> c > 0
+            "<" -> c < 0
+            "~", "^" -> c >= 0 && version.startsWith(target.substringBefore('.'))
+            else -> if (r.endsWith(".x") || r.endsWith(".*")) version.startsWith(target) else c == 0
+        }
+    }
+
+    private fun compare(a: String, b: String): Int {
+        val x = a.substringBefore('+').split('.', '-').map { it.toIntOrNull() ?: 0 }
+        val y = b.substringBefore('+').split('.', '-').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val d = x.getOrElse(i) { 0 }.compareTo(y.getOrElse(i) { 0 })
+            if (d != 0) return d
+        }
+        return 0
     }
 }
