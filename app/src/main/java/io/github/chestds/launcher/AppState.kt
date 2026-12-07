@@ -27,7 +27,9 @@ sealed interface Sheet {
 }
 
 sealed interface Command {
-    data object Play : Command
+    /** Start [pack] (version folder name); [world] = save folder to open directly. */
+    data class Play(val pack: String?, val world: String?) : Command
+    data object OpenZalith : Command
     data object Quit : Command
     data object PickMrpack : Command
     data class ImportMrpack(val file: File) : Command
@@ -177,7 +179,11 @@ object AppState {
     fun openSheet(s: Sheet) { sheetIndex.value = 0; sheet.value = s }
     fun closeSheet() { sheet.value = Sheet.None }
 
-    fun play() { commands.tryEmit(Command.Play) }
+    /** Plays the selected pack; inside a pack, straight into the selected world. */
+    fun play() {
+        val world = if (mode.value == Mode.PACK) worlds.value.getOrNull(worldIndex.value) else null
+        commands.tryEmit(Command.Play(pack()?.dir?.name, world?.dir?.name))
+    }
 
     // ---- worlds ----
 
@@ -489,7 +495,7 @@ object AppState {
         when (i) {
             0 -> { homeTab.value = HomeTab.GET_PACKS; if (packResults.value.isEmpty()) searchPacks("") }
             1 -> { markImport(); commands.tryEmit(Command.PickMrpack) }
-            else -> play()
+            else -> commands.tryEmit(Command.OpenZalith)
         }
     }
 }

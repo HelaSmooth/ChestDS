@@ -37,7 +37,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             AppState.commands.collect { cmd ->
                 when (cmd) {
-                    Command.Play -> Displays.startZalith(this@MainActivity, displayId())
+                    is Command.Play -> if (!Displays.play(this@MainActivity, displayId(), cmd.pack, cmd.world)) Displays.startZalith(this@MainActivity, displayId())
+                    Command.OpenZalith -> Displays.startZalith(this@MainActivity, displayId())
                     Command.Quit -> moveTaskToBack(true)
                     Command.PickMrpack -> pickMrpack.launch(arrayOf("application/zip", "application/x-modrinth-modpack+zip", "application/octet-stream"))
                     is Command.ImportMrpack -> sendToZalith(FileProvider.getUriForFile(this@MainActivity, "$packageName.files", cmd.file))
@@ -55,7 +56,8 @@ class MainActivity : ComponentActivity() {
             GAME_DIR.mkdirs()
             AppState.refresh()
         }
-        if (!BottomActivity.running) Displays.openBottom(this, displayId())
+        // always: the bottom half may still exist but sit behind another app on that screen
+        Displays.openBottom(this, displayId())
     }
 
     override fun onDestroy() {

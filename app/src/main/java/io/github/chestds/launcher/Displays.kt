@@ -18,9 +18,23 @@ object Displays {
     fun openBottom(context: Context, topDisplay: Int) {
         val target = other(context, topDisplay) ?: return
         val intent = Intent(context, BottomActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(target.displayId)
         runCatching { context.startActivity(intent, options.toBundle()) }
+    }
+
+    /** ChestDS's game launcher (the Zalith-based engine), found by its action. */
+    const val ACTION_PLAY = "io.github.chestds.action.PLAY"
+
+    /** Starts [pack] directly on the top screen; false when no ChestDS launcher is installed. */
+    fun play(context: Context, topDisplay: Int, pack: String?, world: String?): Boolean {
+        pack ?: return false
+        val intent = Intent(ACTION_PLAY).putExtra("pack", pack).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (world != null) intent.putExtra("world", world)
+        val target = context.packageManager.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo ?: return false
+        intent.setClassName(target.packageName, target.name)
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(topDisplay)
+        return runCatching { context.startActivity(intent, options.toBundle()) }.isSuccess
     }
 
     fun zalithInstalled(context: Context): Boolean =

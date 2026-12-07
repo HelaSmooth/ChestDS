@@ -12,6 +12,9 @@
 
     <queries>
         <package android:name="com.movtery.zalithlauncher.v2" />
+        <intent>
+            <action android:name="io.github.chestds.action.PLAY" />
+        </intent>
     </queries>
 
     <application
