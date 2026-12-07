@@ -72,6 +72,8 @@ object AppState {
     val status = MutableStateFlow<String?>(null)
     private var statusJob: Job? = null
     private val backedUpThisSession = HashSet<String>()
+    /** Pack folders that existed when a pack was sent to Zalith's importer. */
+    private var importBaseline: Set<String>? = null
 
     /** One-shot requests for the top activity (it owns launching other apps). */
     val commands = MutableSharedFlow<Command>(extraBufferCapacity = 4)
@@ -88,6 +90,18 @@ object AppState {
         val found = PackRepository.scan()
         packs.value = found
         if (packIndex.value >= found.size) packIndex.value = 0
+        importBaseline?.let { before ->
+            val added = found.indexOfFirst { it.dir.name !in before }
+            if (added >= 0) {
+                importBaseline = null
+                packIndex.value = added
+                gridIndex.value = added
+                homeTab.value = HomeTab.PACKS
+                say("${found[added].name} is ready")
+            } else {
+                say("New pack not in the ChestDS folder yet. In Zalith, select the game folder ${GAME_DIR.path}, then import again.")
+            }
+        }
         gridIndex.value = gridIndex.value.coerceIn(0, found.size)
         loadPack()
         loaded.value = true
@@ -270,6 +284,9 @@ object AppState {
         }
     }
 
+    /** Remember which packs exist, so the next refresh can tell whether Zalith's import landed here. */
+    fun markImport() { importBaseline = packs.value.map { it.dir.name }.toSet() }
+
     /** Downloads a modpack's .mrpack and hands it to Zalith's importer. */
     fun installPack(project: Modrinth.Project) {
         say("Downloading ${project.title}…")
@@ -279,7 +296,7 @@ object AppState {
                 val file = File(DOWNLOAD_DIR, v.fileName.ifBlank { "${project.slug}.mrpack" })
                 Modrinth.download(v.fileUrl, file)
                 file
-            }.onSuccess { commands.tryEmit(Command.ImportMrpack(it)); say("Opening ${project.title} in Zalith to install") }
+            }.onSuccess { markImport(); commands.tryEmit(Command.ImportMrpack(it)); say("Opening ${project.title} in Zalith to install") }
                 .onFailure { say("Download failed: ${it.message}") }
         }
     }
@@ -412,7 +429,7 @@ object AppState {
         closeSheet()
         when (i) {
             0 -> { homeTab.value = HomeTab.GET_PACKS; if (packResults.value.isEmpty()) searchPacks("") }
-            1 -> commands.tryEmit(Command.PickMrpack)
+            1 -> { markImport(); commands.tryEmit(Command.PickMrpack) }
             else -> play()
         }
     }
