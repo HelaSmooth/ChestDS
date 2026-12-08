@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import android.view.WindowManager
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -30,12 +31,19 @@ class BottomActivity : ComponentActivity() {
                 if (inWorld) launch(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching { GameAssets.load(File(ControlifyAuto.lastPackFile.readText().trim())) }
                 }
-                // while a world is open the controller stays with the game: this screen takes
-                // touches but not focus (its text boxes use ChestDS's own keyboard)
-                if (inWorld) window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-                else window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
                 if (!inWorld) CompanionUi.keys.value = null
             }
+        }
+        lifecycleScope.launch {
+            // while a world is open, or ChestDS's keyboard is typing into a game text box, the
+            // controller stays with the game: this screen takes touches but not focus, so
+            // pressing Done leaves the top screen in charge
+            val typing = combine(GameLink.edit, CompanionUi.doneWithText) { e, done -> e != null && e.id != done }
+            combine(GameLink.state.map { it != null }, typing) { inWorld, t -> inWorld || t }
+                .distinctUntilChanged().collect { gameKeepsFocus ->
+                    if (gameKeepsFocus) window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                }
         }
     }
 

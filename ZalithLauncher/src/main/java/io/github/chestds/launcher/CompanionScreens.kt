@@ -106,6 +106,8 @@ object CompanionUi {
             }
         }
     }
+    /** The game text box whose keyboard was closed with Done (it stays closed until another box is picked). */
+    val doneWithText = MutableStateFlow(0)
     /** The text box ChestDS's own keyboard is typing into, or null when it's closed. */
     val keys = MutableStateFlow<KeyTarget?>(null)
 
@@ -203,6 +205,38 @@ object Waypoints {
         return w
     }
 
+    private var deathSeen: String? = null
+
+    /**
+     * The game's last death spot: a new one (not the one already recorded for this world) becomes a
+     * "Death" waypoint in the dimension the player died in. Removing it doesn't bring it back.
+     */
+    fun death(world: String, dimension: String, x: Int, y: Int, z: Int) {
+        val spot = "$dimension $x $y $z"
+        if (deathSeen == "$world|$spot") return
+        deathSeen = "$world|$spot"
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching {
+                val all = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+                val deaths = all.optJSONObject("deaths") ?: JSONObject()
+                if (deaths.optString(world) == spot) return@post
+                deaths.put(world, spot)
+                all.put("deaths", deaths)
+                val k = "$world|$dimension"
+                val arr = all.optJSONArray(k) ?: JSONArray()
+                var n = 1
+                val names = (0 until arr.length()).map { arr.getJSONObject(it).optString("name") }
+                while ("Death $n" in names) n++
+                val w = Waypoint(System.currentTimeMillis(), "Death $n", x, y, z, "black")
+                arr.put(JSONObject().put("id", w.id).put("name", w.name).put("x", x).put("y", y).put("z", z).put("color", w.color))
+                all.put(k, arr)
+                file.parentFile?.mkdirs()
+                file.writeText(all.toString(1))
+                if (k == key) list += w
+            }
+        }
+    }
+
     fun update(w: Waypoint) {
         val i = list.indexOfFirst { it.id == w.id }
         if (i >= 0) { list[i] = w; save() }
@@ -235,43 +269,67 @@ private fun MapTab() {
     var zoom by remember { mutableIntStateOf(ZOOMS.indexOf(GameLink.mapRadius).coerceAtLeast(0)) }
     var centre by remember { mutableStateOf(GameLink.mapCentre) }
     var editing by remember { mutableStateOf<Long?>(null) }
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(440.dp)) {
+    var listOpen by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MapView(s, ZOOMS[zoom], centre, onMove = { centre = it; GameLink.mapCentre = it })
-            Waypoints.list.firstOrNull { it.id == editing }?.let { w ->
-                WaypointEditor(w, onClose = { editing = null }, onShow = { centre = w.x to w.z; GameLink.mapCentre = centre; editing = null })
-            }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.fillMaxWidth().mcPanel().padding(10.dp)) {
-                PanelLine("Position")
-                PanelLine("X ${s.x}")
-                PanelLine("Y ${s.y}")
-                PanelLine("Z ${s.z}")
-                BoxWithConstraints(Modifier.padding(top = 4.dp).fillMaxWidth()) {
-                    McWrapped(s.biomeName, maxWidth, Mc.PanelText, shadow = false, line = 20.dp)
-                }
-            }
-            Column(Modifier.fillMaxWidth().weight(1f, fill = false).mcPanel().padding(10.dp)) {
-                PanelLine("Waypoints")
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    Waypoints.list.forEach { w ->
-                        Row(
-                            Modifier.fillMaxWidth().height(20.dp).tap { editing = w.id },
-                            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Pixel(bannerFor(w.color), 16.dp)
-                            McText(w.name, color = Mc.PanelText, shadow = false)
-                        }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().mcPanel().padding(10.dp)) {
+                    PanelLine("Position")
+                    PanelLine("X ${s.x}")
+                    PanelLine("Y ${s.y}")
+                    PanelLine("Z ${s.z}")
+                    BoxWithConstraints(Modifier.padding(top = 4.dp).fillMaxWidth()) {
+                        McWrapped(s.biomeName, maxWidth, Mc.PanelText, shadow = false, line = 20.dp)
                     }
                 }
-                McButton("+ Add", Modifier.padding(top = 6.dp).fillMaxWidth().height(32.dp)) { editing = Waypoints.add(s.x, s.y, s.z).id }
+                McButton("Waypoints (${Waypoints.list.size})", Modifier.fillMaxWidth().height(36.dp)) { listOpen = true }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    McButton("−", Modifier.weight(1f).height(36.dp)) { if (zoom > 0) { zoom--; GameLink.mapRadius = ZOOMS[zoom] } }
+                    McButton("+", Modifier.weight(1f).height(36.dp)) { if (zoom < ZOOMS.lastIndex) { zoom++; GameLink.mapRadius = ZOOMS[zoom] } }
+                }
+                McButton("Centre", Modifier.fillMaxWidth().height(36.dp)) { centre = null; GameLink.mapCentre = null }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                McButton("−", Modifier.weight(1f).height(36.dp)) { if (zoom > 0) { zoom--; GameLink.mapRadius = ZOOMS[zoom] } }
-                McButton("+", Modifier.weight(1f).height(36.dp)) { if (zoom < ZOOMS.lastIndex) { zoom++; GameLink.mapRadius = ZOOMS[zoom] } }
+        }
+        if (listOpen) WaypointList(s, onOpen = { editing = it }, onAdd = { editing = Waypoints.add(s.x, s.y, s.z).id }, onClose = { listOpen = false })
+        Waypoints.list.firstOrNull { it.id == editing }?.let { w ->
+            WaypointEditor(w, onClose = { editing = null }, onShow = {
+                centre = w.x to w.z; GameLink.mapCentre = centre; editing = null; listOpen = false
+            })
+        }
+    }
+}
+
+/** Every waypoint of this world and dimension, in a scrolling game-style panel over the map. */
+@Composable
+private fun WaypointList(s: GameState, onOpen: (Long) -> Unit, onAdd: () -> Unit, onClose: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().mcPanel().tap { }.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        McText("Waypoints", color = Mc.PanelText, shadow = false)
+        Column(
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (Waypoints.list.isEmpty()) PanelLine("No waypoints yet", color = Mc.Faint)
+            Waypoints.list.forEach { w ->
+                val far = kotlin.math.sqrt(((w.x - s.x).toDouble() * (w.x - s.x) + (w.z - s.z).toDouble() * (w.z - s.z))).roundToInt()
+                Row(
+                    Modifier.fillMaxWidth().height(40.dp).mcButton().tap { onOpen(w.id) }.padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Pixel(bannerFor(w.color), 24.dp)
+                    McText(w.name)
+                    Spacer(Modifier.weight(1f))
+                    McText("${w.x}, ${w.y}, ${w.z}", color = Color(0xFFD0D0D0))
+                    McText("${far}m", color = Mc.Yellow)
+                }
             }
-            McButton("Centre on me", Modifier.fillMaxWidth().height(36.dp)) { centre = null; GameLink.mapCentre = null }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            McButton("+ Add", Modifier.weight(1f).height(36.dp)) { onAdd() }
+            McButton("Done", Modifier.weight(1f).height(36.dp)) { onClose() }
         }
     }
 }
@@ -960,6 +1018,26 @@ private fun McInput(
     Box(modifier.clipToBounds().padding(horizontal = 8.dp).tap { CompanionUi.keys.value = me }, contentAlignment = Alignment.CenterStart) {
         if (value.isEmpty() && !active) McText(hint, color = Color(0xFF808080), shadow = false)
         else McText(value + if (active && caret) "_" else "", color = color)
+    }
+}
+
+/**
+ * ChestDS's keyboard for the text box selected in the game (a world's name, an anvil, a search
+ * box), over whatever the bottom screen shows. Each key puts the text into the game straight away.
+ */
+@Composable
+fun GameTextKeyboard() {
+    val edit by GameLink.edit.collectAsState()
+    val done by CompanionUi.doneWithText.collectAsState()
+    val e = edit ?: return
+    if (e.id == done) return
+    var text by remember(e.id) { mutableStateOf(e.value) }
+    val target = remember(e.id) {
+        KeyTarget({ text }, { text = it; GameLink.setText(e.id, it) }, { CompanionUi.doneWithText.value = e.id }, "Done", e.max)
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).tap { CompanionUi.doneWithText.value = e.id }) {
+        if (e.label.isNotBlank()) McText(e.label, Modifier.align(Alignment.TopCenter).padding(top = 24.dp), px = 3.dp)
+        McKeyboard(target, Modifier.align(Alignment.BottomCenter))
     }
 }
 

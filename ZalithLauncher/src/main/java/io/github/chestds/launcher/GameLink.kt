@@ -51,6 +51,9 @@ data class PlayerPos(val x: Double, val y: Double, val z: Double, val yaw: Float
 /** One 16x16 chunk of map: its picture and when it was fetched. */
 class MapChunk(val image: ImageBitmap, val at: Long)
 
+/** The game's focused text box (world name, anvil, search): [id] tells one box from another. */
+data class GameEdit(val id: Int, val value: String, val label: String, val max: Int)
+
 data class RecipeEntry(
     val recipe: Int, val kind: String, val width: Int, val inputs: List<List<String>>,
     val fuel: List<String>, val out: String, val count: Int, val station: String,
@@ -79,6 +82,8 @@ object GameLink {
     val mapVersion = MutableStateFlow(0)
     private var mapFor = ""
     val items = MutableStateFlow<List<ItemInfo>>(emptyList())
+    /** The text box selected in the game, on any screen (menus too), or null. */
+    val edit = MutableStateFlow<GameEdit?>(null)
 
     /** Which tab is showing, so only its data is fetched. */
     @Volatile var tab: CompanionTab = CompanionTab.MAP
@@ -220,6 +225,7 @@ object GameLink {
     private fun disconnect() {
         connected.value = false
         state.value = null
+        edit.value = null
         pos.value = null
         chunks.clear()
         mapFor = ""
@@ -267,6 +273,9 @@ object GameLink {
     }
 
     private fun readState(o: JSONObject) {
+        edit.value = o.optJSONObject("edit")?.let {
+            GameEdit(it.getInt("id"), it.optString("value"), it.optString("label"), it.optInt("max", 256))
+        }
         if (!o.optBoolean("inGame")) { state.value = null; return }
         val slots = HashMap<Int, GameSlot>()
         o.optJSONArray("slots")?.let { arr ->
@@ -280,6 +289,10 @@ object GameLink {
             o.optString("dimension"), o.optString("biomeName"), o.optString("world"),
             o.optInt("selected"), slots, o.optString("player"), readArmor(o.optJSONObject("armor")),
         )
+        o.optJSONObject("death")?.let { d ->
+            val world = o.optString("world")
+            if (world.isNotEmpty()) Waypoints.death(world, d.getString("dimension"), d.getInt("x"), d.getInt("y"), d.getInt("z"))
+        }
         val newChat = o.optJSONArray("chat")
         if (newChat != null && newChat.length() > 0) {
             val lines = ArrayList(chat.value)
@@ -509,6 +522,15 @@ object GameLink {
     fun spread(from: Int, to: List<Int>, count: Int) =
         act(JSONObject().put("op", "spread").put("from", from).put("to", org.json.JSONArray(to)).put("count", count))
     fun say(text: String) = act(JSONObject().put("op", "say").put("text", text))
+
+    /** In order, one at a time, so fast typing never lands out of order. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val typing = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    /** Puts [value] into the game's text box [id] (if it is still the selected one). */
+    fun setText(id: Int, value: String) {
+        typing.launch { runCatching { ask(JSONObject().put("op", "text").put("id", id).put("value", value)) } }
+    }
     fun place(recipe: Int, then: (String?) -> Unit) =
         act(JSONObject().put("op", "place").put("recipe", recipe)) { then(it?.optString("error")?.ifEmpty { null }) }
 

@@ -8,6 +8,11 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.render.GuiItemAtlas;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
 import net.minecraft.client.multiplayer.chat.GuiMessageSource;
@@ -29,6 +34,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.InputStream;
 import java.lang.reflect.Field;
@@ -56,6 +62,7 @@ final class Ops {
             case "state" -> onGame(() -> state(req.has("chatAfter") ? req.get("chatAfter").getAsLong() : 0));
             case "select" -> onGame(() -> select(req.get("slot").getAsInt()));
             case "say" -> onGame(() -> say(req.get("text").getAsString()));
+            case "text" -> onGame(() -> setText(req.get("id").getAsInt(), req.get("value").getAsString()));
             case "drop" -> onGame(() -> drop(req.get("slot").getAsInt(), req.has("all") && req.get("all").getAsBoolean()));
             case "sort" -> onGame(Ops::sort);
             case "craft" -> onGame(Ops::craft);
@@ -105,6 +112,44 @@ final class Ops {
         return o;
     }
 
+    // ---- typing into the game's text boxes from the bottom screen ----
+
+    /**
+     * The text box the open screen's focus is on (world name, anvil, search), or null. Chat has
+     * the bottom screen's own Chat tab.
+     */
+    private static EditBox focusedTextBox() {
+        Screen screen = Minecraft.getInstance().gui.screen();
+        if (screen == null || screen instanceof ChatScreen) return null;
+        GuiEventListener f = screen.getFocused();
+        while (f instanceof ContainerEventHandler c && c.getFocused() != null) f = c.getFocused();
+        return f instanceof EditBox b && b.isVisible() && b.isActive() && b.isFocused() ? b : null;
+    }
+
+    private static Field maxLengthField;
+
+    private static int maxLength(EditBox box) {
+        try {
+            if (maxLengthField == null) {
+                maxLengthField = EditBox.class.getDeclaredField("maxLength");
+                maxLengthField.setAccessible(true);
+            }
+            return maxLengthField.getInt(box);
+        } catch (ReflectiveOperationException e) {
+            return 256;
+        }
+    }
+
+    /** Sets the focused text box's text, if it is still box [id] (as the game typed it: its own checks apply). */
+    private static JsonObject setText(int id, String value) {
+        EditBox box = focusedTextBox();
+        if (box == null || System.identityHashCode(box) != id) return error("That text box is closed");
+        box.setValue(value);
+        JsonObject o = ok();
+        o.addProperty("value", box.getValue());
+        return o;
+    }
+
     // ---- state: position, inventory, chat ----
 
     private static JsonObject state(long chatAfter) {
@@ -112,6 +157,15 @@ final class Ops {
         LocalPlayer p = mc.player;
         JsonObject o = new JsonObject();
         o.addProperty("inGame", p != null && mc.level != null);
+        EditBox box = focusedTextBox();
+        if (box != null) {
+            JsonObject e = new JsonObject();
+            e.addProperty("id", System.identityHashCode(box));
+            e.addProperty("value", box.getValue());
+            e.addProperty("label", box.getMessage().getString());
+            e.addProperty("max", maxLength(box));
+            o.add("edit", e);
+        }
         if (p == null || mc.level == null) return o;
 
         o.addProperty("player", p.getGameProfile().name());
@@ -123,8 +177,19 @@ final class Ops {
         o.addProperty("yaw", p.getYRot());
         o.addProperty("dimension", mc.level.dimension().identifier().toString());
         var sp = mc.getSingleplayerServer();
-        if (sp != null) o.addProperty("world", "local:" + sp.getWorldData().getLevelName());
+        // the pack's folder and the world's save folder: worlds often share a name ("New World")
+        if (sp != null) o.addProperty("world", "local:" + mc.gameDirectory.getName() + "/"
+            + sp.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().getFileName());
         else if (mc.getCurrentServer() != null) o.addProperty("world", "server:" + mc.getCurrentServer().ip);
+        // where the player last died (the game keeps it for the recovery compass)
+        p.getLastDeathLocation().ifPresent(g -> {
+            JsonObject d = new JsonObject();
+            d.addProperty("dimension", g.dimension().identifier().toString());
+            d.addProperty("x", g.pos().getX());
+            d.addProperty("y", g.pos().getY());
+            d.addProperty("z", g.pos().getZ());
+            o.add("death", d);
+        });
         mc.level.getBiome(pos).unwrapKey().ifPresent(k -> {
             Identifier id = k.identifier();
             o.addProperty("biome", id.toString());

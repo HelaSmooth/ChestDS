@@ -43,9 +43,12 @@ fun BottomRoot() {
     val sheet by AppState.sheet.collectAsState()
     val inWorld by GameLink.state.collectAsState()
     DesignCanvas(BOTTOM_WIDTH) {
-        if (inWorld != null) { CompanionRoot(); return@DesignCanvas }
-        if (mode == Mode.HOME) HomeBottom() else ModsBottom()
-        if (sheet != Sheet.None) SheetPanel(sheet)
+        if (inWorld != null) CompanionRoot()
+        else {
+            if (mode == Mode.HOME) HomeBottom() else ModsBottom()
+            if (sheet != Sheet.None) SheetPanel(sheet)
+        }
+        GameTextKeyboard()
     }
 }
 
